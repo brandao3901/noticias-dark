@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, output, signal } from '@angular/core';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { HttpClient } from '@angular/common/http';
@@ -270,6 +270,15 @@ import { StudioStore, getSceneMediaList } from '../services/studio-store';
                             </button>
                             <button
                               type="button"
+                              (click)="pickLocalFiles(pauta.id, scene.id)"
+                              [disabled]="store.mediaBusy()"
+                              title="Enviar foto ou vídeo do seu PC para esta cena"
+                              class="text-sky-300 hover:underline disabled:opacity-40"
+                            >
+                              + Enviar arquivo
+                            </button>
+                            <button
+                              type="button"
                               (click)="generateSceneIllustration(pauta, scene.id)"
                               [disabled]="store.illustrationBusy()"
                               title="Gera uma imagem ilustrativa com IA local (não é foto do fato)"
@@ -374,12 +383,112 @@ import { StudioStore, getSceneMediaList } from '../services/studio-store';
                 @if (mediaError()) {
                   <div class="rounded-lg border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5 text-xs text-amber-200">
                     {{ mediaError() }}
+                    <button
+                      type="button"
+                      (click)="pickLocalFiles(pauta.id)"
+                      [disabled]="store.mediaBusy()"
+                      class="ml-2 rounded border border-[#e59a38]/60 px-2 py-1 text-[11px] font-semibold text-[#f0aa4b] hover:bg-[#e59a38]/10 disabled:opacity-50"
+                    >
+                      Não achou? Enviar foto do PC
+                    </button>
                   </div>
                 }
+
+                <!-- Envio de arquivo do computador (foto/vídeo que você já tem) -->
+                <input
+                  id="local-media-input"
+                  type="file"
+                  multiple
+                  accept="image/*,video/*"
+                  class="hidden"
+                  (change)="onLocalFilesSelected(pauta, $event)"
+                />
+
+                <div class="rounded-lg border border-white/10 bg-[#0a0d12] p-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p class="text-xs font-medium text-slate-200">Mídias locais da pauta</p>
+                      <p class="text-[11px] text-slate-400">
+                        Fotos e vídeos do seu PC. Ficam dentro da pauta e entram no render.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      (click)="pickLocalFiles(pauta.id)"
+                      [disabled]="store.mediaBusy()"
+                      class="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-3 py-2 text-xs font-medium text-slate-100 hover:bg-white/15 disabled:opacity-50"
+                    >
+                      <mat-icon class="text-[16px]">upload_file</mat-icon>
+                      <span>Enviar arquivos</span>
+                    </button>
+                  </div>
+
+                  @if (localMedia().length) {
+                    <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      @for (item of localMedia(); track item.name) {
+                        <div class="overflow-hidden rounded border border-white/10 bg-black/30">
+                          <img
+                            loading="lazy"
+                            decoding="async"
+                            [src]="item.thumbUrl"
+                            [alt]="item.name"
+                            class="h-20 w-full object-cover"
+                          />
+                          <div class="space-y-1 p-2">
+                            <p class="truncate text-[10px] text-slate-300" [title]="item.name">{{ item.name }}</p>
+                            <p class="text-[10px] text-slate-500">
+                              {{ item.kind === 'video' ? 'Vídeo' : 'Imagem' }} · {{ formatBytes(item.sizeBytes) }}
+                            </p>
+                            <div class="flex items-center gap-1">
+                              <select
+                                (change)="setLocalTarget($event)"
+                                [value]="localSceneTarget()"
+                                class="min-w-0 flex-1 rounded border border-white/10 bg-[#0a0d12] px-1 py-1 text-[10px] text-slate-200"
+                              >
+                                @for (sc of pauta.script?.scenes ?? []; track sc.id) {
+                                  <option [value]="sc.id">Cena {{ sc.order }}</option>
+                                }
+                              </select>
+                              <button
+                                type="button"
+                                (click)="attachLocalToScene(pauta, item)"
+                                class="rounded bg-[#e59a38] px-2 py-1 text-[10px] font-semibold text-[#0a0d12] hover:bg-[#f0aa4b]"
+                              >
+                                Usar
+                              </button>
+                              <button
+                                type="button"
+                                (click)="removeLocal(pauta, item)"
+                                title="Remover do acervo"
+                                class="rounded border border-red-400/40 px-1.5 py-1 text-[10px] text-red-200 hover:bg-red-500/10"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      }
+                    </div>
+                  } @else {
+                    <p class="mt-2 text-[11px] text-slate-500">
+                      Nenhum arquivo enviado ainda. Se a busca não achar a imagem certa, envie a que você já baixou.
+                    </p>
+                  }
+                </div>
 
                 @if (searchResults().length === 0) {
                   <div class="rounded-lg border border-white/10 bg-[#0a0d12] p-8 text-center text-xs text-slate-400">
                     Use "Buscar nomes citados e adicionar" acima para preencher automaticamente, ou selecione uma cena à esquerda e clique em "Buscar acervo".
+                    <div class="mt-3">
+                      <button
+                        type="button"
+                        (click)="pickLocalFiles(pauta.id)"
+                        [disabled]="store.mediaBusy()"
+                        class="rounded-lg bg-[#e59a38] px-3.5 py-2 text-xs font-semibold text-[#0a0d12] hover:bg-[#f0aa4b] disabled:opacity-50"
+                      >
+                        Não achou? Enviar foto do PC
+                      </button>
+                    </div>
                   </div>
                 } @else {
                   <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -566,6 +675,12 @@ export class MediaVoiceView {
   readonly mediaKind = signal<'image' | 'video'>('image');
 
   constructor() {
+    // Carrega o acervo local (arquivos do PC) ao abrir ou trocar de pauta.
+    effect(() => {
+      const pauta = this.store.activePauta();
+      if (pauta) void this.refreshLocalMedia(pauta.id);
+    });
+
     this.http
       .get<{ providers: Array<{ id: string; label: string; available: boolean }> }>('/api/media/providers')
       .subscribe((res: { providers: Array<{ id: string; label: string; available: boolean }> }) => {
@@ -674,6 +789,86 @@ export class MediaVoiceView {
     this.selectedSceneId.set(sceneId);
     this.mediaQueryControl.setValue(entityName);
     await this.runMediaSearch();
+  }
+
+  /** Acervo local da pauta (arquivos enviados do PC). */
+  readonly localMedia = signal<
+    Array<{ name: string; sizeBytes: number; url: string; thumbUrl: string; kind: 'image' | 'video' }>
+  >([]);
+  readonly localSceneTarget = signal<string>('');
+  private pendingLocalScene: string | null = null;
+
+  async refreshLocalMedia(pautaId: string): Promise<void> {
+    this.localMedia.set(await this.store.listLocalMedia(pautaId));
+    if (!this.localSceneTarget()) {
+      const first = this.store.activePauta()?.script?.scenes[0]?.id;
+      if (first) this.localSceneTarget.set(first);
+    }
+  }
+
+  /** Abre o seletor de arquivos; `sceneId` define se anexa direto na cena. */
+  pickLocalFiles(pautaId: string, sceneId?: string): void {
+    this.pendingLocalScene = sceneId ?? null;
+    const input = document.getElementById('local-media-input') as HTMLInputElement | null;
+    input?.click();
+  }
+
+  async onLocalFilesSelected(pauta: PautaRecord, event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (!files.length) return;
+
+    for (const file of files) {
+      await this.store.uploadLocalMedia(pauta.id, file, this.pendingLocalScene ?? undefined);
+    }
+    this.pendingLocalScene = null;
+    await this.refreshLocalMedia(pauta.id);
+  }
+
+  attachLocalToScene(
+    pauta: PautaRecord,
+    item: { name: string; url: string; thumbUrl: string; kind: 'image' | 'video' },
+  ): void {
+    const sceneId = this.localSceneTarget() || pauta.script?.scenes[0]?.id;
+    if (!sceneId) return;
+    this.store.attachLocalMedia(pauta.id, sceneId, {
+      id: `local-${item.name}`,
+      provider: 'local',
+      kind: item.kind,
+      title: item.name,
+      pageUrl: '',
+      mediaUrl: item.url,
+      thumbUrl: item.thumbUrl,
+      author: 'Acervo do canal',
+      licenseName: 'Arquivo próprio do canal',
+      licenseUrl: '',
+      attributionText: 'Acervo do canal (arquivo local)',
+      capturedAt: new Date().toISOString(),
+      isIllustrative: false,
+      width: 0,
+      height: 0,
+      orientation: 'vertical',
+      localPath: `${pauta.id}/media/${item.name}`,
+    });
+  }
+
+  async removeLocal(
+    pauta: PautaRecord,
+    item: { name: string },
+  ): Promise<void> {
+    await this.store.removeLocalMedia(pauta.id, item.name);
+    await this.refreshLocalMedia(pauta.id);
+  }
+
+  setLocalTarget(event: Event): void {
+    this.localSceneTarget.set((event.target as HTMLSelectElement).value);
+  }
+
+  formatBytes(bytes: number): string {
+    if (!bytes) return '0 KB';
+    if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    return `${Math.round(bytes / 1024)} KB`;
   }
 
   async runMediaSearch(): Promise<void> {

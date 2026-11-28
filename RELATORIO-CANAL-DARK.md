@@ -2024,3 +2024,49 @@ Correção: a frente agora usa `force_original_aspect_ratio` —
 | 5 | nenhuma | cenário de estúdio, avatar **na bancada** |
 
 Resolução: **1080×1920**. Instrumentação de depuração removida do código.
+
+---
+
+## 42. Mídias locais nas pautas e cenas (28/11/2026)
+
+Pedido: quando a busca do app não achar a imagem, poder colocar a foto que o usuário já tem baixada.
+
+### 42.1 Servidor (`src/server/local-media.ts`)
+
+- Arquivos vão para `projects/<pautaId>/media/`, com nome `<slug>-<hash8>.<ext>`.
+- `localPath` gravado **relativo à raiz de projetos** (portátil continua funcionando se a pasta mudar);
+  o resolvedor aceita também caminho absoluto (imagens de IA antigas).
+- Miniatura gerada por FFmpeg: imagem reduzida a 480 px; vídeo → frame em 1 s + duração (`ffprobe`).
+- Formatos: `jpg, jpeg, png, webp, gif, avif`, `mp4, webm, mov, m4v`. Outro → **415**; acima de
+  **300 MB** → **413**.
+
+| Rota | Função |
+|---|---|
+| `POST /api/projects/:id/media` | upload binário (`express.raw`), nome no header `x-file-name` |
+| `GET /api/projects/:id/media` | lista o acervo local |
+| `GET /api/projects/:id/media/:name` | serve o arquivo (Range para vídeo) |
+| `DELETE /api/projects/:id/media/:name` | remove arquivo + miniatura e **limpa as cenas** |
+
+### 42.2 Render — dois bugs corrigidos
+
+1. `/api/studio/render/:id` montava `mediaItems` **sem `localPath`** → mídia local/IA caía no cenário padrão.
+2. O payload do QC também não enviava `localPath`, e o render checava `existsSync(item.localPath)`
+   com caminho relativo (que não resolve). Agora usa `resolveLocalMediaPath()`.
+
+### 42.3 Interface (Mídia e Voz)
+
+- Aviso de busca vazia ganhou **"Não achou? Enviar foto do PC"**.
+- Bloco **"Mídias locais da pauta"**: enviar vários arquivos, miniatura, tamanho, seletor de cena +
+  **Usar**, e **remover**.
+- Cada cena ganhou **"+ Enviar arquivo"**, que já anexa direto na cena.
+
+### 42.4 Testes (execução real)
+
+| Teste | Resultado |
+|---|---|
+| Upload PNG 1080×1920 | **201**, `provider: local`, `localPath` relativo, thumb gerada |
+| Listagem | 1 item, nome correto |
+| Serving | 200 `image/png` |
+| `.txt` | **415** com a lista de formatos |
+| Render com a foto local | **done** — a foto aparece no MP4 e o avatar fica no canto |
+| Delete | 200, arquivo some e as cenas ficam sem referência (0 assets) |

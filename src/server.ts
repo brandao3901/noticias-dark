@@ -31,6 +31,13 @@ import {
   searchOpenverseMedia,
   searchPexelsMedia,
 } from './server/media-providers';
+import {
+  deleteLocalMedia,
+  listLocalMedia,
+  localMediaFilePath,
+  LOCAL_MEDIA_MAX_BYTES,
+  saveLocalMedia,
+} from './server/local-media';
 import type { RadarScope } from './app/models/studio.models';
 import {
   generateStructuredShortScript,
@@ -878,6 +885,81 @@ app.get('/api/projects/:id/thumbnail', (req, res) => {
   res.sendFile(path, (err) => {
     if (err && !res.headersSent) res.status(404).json({ error: 'Capa não encontrada.' });
   });
+});
+
+// ---------------------------------------------------------------------------
+// Midia local da pauta (arquivo que o usuario ja tem no PC)
+// ---------------------------------------------------------------------------
+
+// Upload binario: o cliente manda o arquivo cru e o nome no header x-file-name.
+app.post(
+  '/api/projects/:id/media',
+  express.raw({ type: () => true, limit: LOCAL_MEDIA_MAX_BYTES }),
+  async (req, res) => {
+    const id = sanitizeProjectId(req.params['id'] ?? '');
+    if (!id) {
+      res.status(400).json({ error: 'Identificador de pauta invalido.' });
+      return;
+    }
+
+    const rawName =
+      req.query['name']?.toString() ||
+      (req.headers['x-file-name'] ? decodeURIComponent(String(req.headers['x-file-name'])) : '');
+    const originalName = rawName.trim();
+    if (!originalName) {
+      res.status(400).json({ error: 'Informe o nome do arquivo (header x-file-name ou ?name=).' });
+      return;
+    }
+
+    const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    try {
+      const saved = await saveLocalMedia({
+        pautaId: id,
+        originalName,
+        buffer,
+        rightsConfirmed: req.query['rights'] !== '0',
+      });
+      res.status(201).json({ ok: true, asset: saved.asset });
+    } catch (err) {
+      const status = (err as { statusCode?: number }).statusCode ?? 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Falha ao salvar o arquivo.',
+      });
+    }
+  },
+);
+
+app.get('/api/projects/:id/media', (req, res) => {
+  const id = sanitizeProjectId(req.params['id'] ?? '');
+  if (!id) {
+    res.status(400).json({ error: 'Identificador de pauta invalido.' });
+    return;
+  }
+  res.json({ items: listLocalMedia(id) });
+});
+
+app.get('/api/projects/:id/media/:name', (req, res) => {
+  const id = sanitizeProjectId(req.params['id'] ?? '');
+  const name = req.params['name'] ?? '';
+  const path = id ? localMediaFilePath(id, name) : null;
+  if (!id || !path) {
+    res.status(400).json({ error: 'Arquivo nao permitido.' });
+    return;
+  }
+  res.sendFile(path, (err) => {
+    if (err && !res.headersSent) res.status(404).json({ error: 'Arquivo nao encontrado.' });
+  });
+});
+
+app.delete('/api/projects/:id/media/:name', async (req, res) => {
+  const id = sanitizeProjectId(req.params['id'] ?? '');
+  const name = req.params['name'] ?? '';
+  if (!id || !localMediaFilePath(id, name)) {
+    res.status(400).json({ error: 'Arquivo nao permitido.' });
+    return;
+  }
+  const removed = await deleteLocalMedia(id, name);
+  res.json({ ok: removed, removed });
 });
 
 app.get('/api/projects/:id/file/:name', (req, res) => {
@@ -1908,6 +1990,8 @@ app.post('/api/studio/render/:id', async (req, res) => {
         kind: media.kind === 'video' ? ('video' as const) : ('image' as const),
         mediaUrl: media.mediaUrl,
         thumbUrl: media.thumbUrl,
+        // Arquivo local (upload do usuário / IA): o render lê do disco.
+        localPath: media.localPath,
       })),
   }));
 

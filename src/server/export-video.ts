@@ -9,6 +9,7 @@ import { buildAvatarOverlay, JAW_LEVELS } from './avatar-overlay';
 import { buildJawEnvelope, buildNarrationTrack, defaultTtsEngine } from './narration';
 import { kokoroModelsReady } from './kokoro';
 import { WEB_USER_AGENT } from './http';
+import { resolveLocalMediaPath } from './local-media';
 import { validateSafePublicUrl } from './ssrf-guard';
 import { retimeSubtitles, buildKaraokeAss } from './subtitles';
 import { renderDocumentPage } from './document-page';
@@ -831,8 +832,9 @@ export async function renderVerticalShortMp4(params: {
 
         if (item) {
           // Imagem gerada por IA já está no disco: o render lê direto.
-          if (item.localPath && existsSync(item.localPath)) {
-            localMedia = { path: item.localPath, kind: 'image' };
+          const caminhoLocal = resolveLocalMediaPath(item.localPath);
+          if (caminhoLocal) {
+            localMedia = { path: caminhoLocal, kind: item.kind === 'video' ? 'video' : 'image' };
           }
         }
 

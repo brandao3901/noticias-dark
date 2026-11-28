@@ -1932,6 +1932,98 @@ export class StudioStore {
     this.persist();
   }
 
+  /** Envia um arquivo do computador para o acervo da pauta (e anexa à cena, se houver). */
+  async uploadLocalMedia(pautaId: string, file: File, sceneId?: string): Promise<MediaAsset | null> {
+    this.mediaBusy.set(true);
+    this.clearFeedback();
+    try {
+      const res = await fetch(`/api/projects/${pautaId}/media`, {
+        method: 'POST',
+        headers: {
+          'content-type': file.type || 'application/octet-stream',
+          'x-file-name': encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const data = (await res.json().catch(() => null)) as { asset?: MediaAsset; error?: string } | null;
+      if (!res.ok || !data?.asset) {
+        throw new Error(data?.error ?? `Falha ao enviar o arquivo (HTTP ${res.status}).`);
+      }
+      if (sceneId) this.addSceneMedia(pautaId, sceneId, data.asset, false);
+      this.actionFeedback.set({
+        type: 'info',
+        text: sceneId
+          ? `"${file.name}" anexado à cena.`
+          : `"${file.name}" adicionado às mídias da pauta.`,
+      });
+      return data.asset;
+    } catch (err) {
+      this.actionFeedback.set({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Falha ao enviar o arquivo.',
+      });
+      return null;
+    } finally {
+      this.mediaBusy.set(false);
+    }
+  }
+
+  /** Lista as mídias locais gravadas na pauta. */
+  async listLocalMedia(
+    pautaId: string,
+  ): Promise<Array<{ name: string; sizeBytes: number; url: string; thumbUrl: string; kind: 'image' | 'video' }>> {
+    try {
+      const res = await firstValueFrom(
+        this.http.get<{
+          items: Array<{
+            name: string;
+            sizeBytes: number;
+            url: string;
+            thumbUrl: string;
+            kind: 'image' | 'video';
+          }>;
+        }>(`/api/projects/${pautaId}/media`),
+      );
+      return res.items ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Remove um arquivo do acervo local (o servidor também limpa as cenas). */
+  async removeLocalMedia(pautaId: string, name: string): Promise<boolean> {
+    try {
+      const res = await firstValueFrom(
+        this.http.delete<{ ok?: boolean }>(`/api/projects/${pautaId}/media/${encodeURIComponent(name)}`),
+      );
+      this.pautas.update((list) =>
+        list.map((p) =>
+          p.id === pautaId && p.script
+            ? {
+                ...p,
+                script: {
+                  ...p.script,
+                  scenes: p.script.scenes.map((sc) => {
+                    const restantes = getSceneMediaList(sc).filter((a) => !a.mediaUrl.endsWith(`/${name}`));
+                    return { ...sc, mediaAssets: restantes, mediaAsset: restantes[0] ?? null };
+                  }),
+                },
+              }
+            : p,
+        ),
+      );
+      this.persist();
+      return res.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Anexa uma mídia local já enviada a uma cena. */
+  attachLocalMedia(pautaId: string, sceneId: string, asset: MediaAsset): void {
+    this.addSceneMedia(pautaId, sceneId, asset, false);
+  }
+
   async searchMedia(
     query: string,
     provider: 'auto' | 'wikimedia' | 'internet_archive' | 'openverse' | 'nasa' | 'pexels',

@@ -219,6 +219,7 @@ export interface MediaAsset {
     | 'openverse'
     | 'nasa'
     | 'article'
+    | 'local'
     | 'ai_cloud'
     | 'ai_local';
   kind: 'image' | 'video';

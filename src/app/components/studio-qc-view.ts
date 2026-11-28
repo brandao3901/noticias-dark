@@ -1066,6 +1066,8 @@ export class StudioQcView {
             kind: m.kind,
             mediaUrl: m.mediaUrl,
             thumbUrl: m.thumbUrl,
+            // Arquivo local (enviado pelo usuário ou gerado por IA): o render lê do disco.
+            localPath: m.localPath,
           })),
         })),
         srtContent,
