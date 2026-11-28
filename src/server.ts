@@ -1037,6 +1037,8 @@ function parseRenderRequest(body: Record<string, unknown> | undefined): {
                 kind: m['kind'] === 'video' ? ('video' as const) : ('image' as const),
                 mediaUrl: typeof m['mediaUrl'] === 'string' ? m['mediaUrl'] : '',
                 thumbUrl: typeof m['thumbUrl'] === 'string' ? m['thumbUrl'] : '',
+                // Arquivo local (upload do usuário / IA): sem isso a cena cai no cenário padrão.
+                localPath: typeof m['localPath'] === 'string' ? m['localPath'] : undefined,
               }))
           : [],
       };
@@ -1252,6 +1254,18 @@ app.post('/api/render', async (req, res) => {
 
   const spec = parsed.spec;
   const pautaId = spec.pautaId as string;
+
+  // Rede de seguranca: cliente antigo manda so a URL de midia local. Nesse caso
+  // o caminho no disco e deduzido de /api/projects/<id>/media/<arquivo>.
+  for (const scene of spec.scenes) {
+    for (const item of scene.mediaItems) {
+      if (item.localPath) continue;
+      const match = /^\/api\/projects\/([^/]+)\/media\/([^/?]+)/.exec(item.mediaUrl ?? '');
+      if (match && match[1] === pautaId) {
+        item.localPath = `${pautaId}/media/${decodeURIComponent(match[2])}`;
+      }
+    }
+  }
 
   // Trocar de formato gera outro vídeo: sem confirmação explícita devolvemos o
   // que já existe (e nada é renderizado). Com confirmação, o antigo vai para a lixeira.

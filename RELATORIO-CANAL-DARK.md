@@ -2070,3 +2070,18 @@ Pedido: quando a busca do app não achar a imagem, poder colocar a foto que o us
 | `.txt` | **415** com a lista de formatos |
 | Render com a foto local | **done** — a foto aparece no MP4 e o avatar fica no canto |
 | Delete | 200, arquivo some e as cenas ficam sem referência (0 assets) |
+
+### 42.5 Correção: mídia local não aparecia no vídeo da interface
+
+O upload e a anexação funcionavam (a cena mostrava a miniatura), mas o MP4 saía com o cenário padrão.
+
+Causa: o parser de `POST /api/render` (`parseRenderRequest`) montava `mediaItems` copiando apenas
+`kind`, `mediaUrl` e `thumbUrl` — o **`localPath` era descartado**. Sem ele, o render não encontra o
+arquivo no disco e cai no cenário de estúdio.
+
+Correção:
+- o parser agora preserva `localPath`;
+- **rede de segurança** no servidor: se o cliente mandar só `mediaUrl` de mídia local
+  (`/api/projects/<id>/media/<arquivo>`), o caminho é deduzido automaticamente.
+
+Verificado pelo caminho real da interface (`POST /api/render`): foto enviada do PC apareceu no MP4.
