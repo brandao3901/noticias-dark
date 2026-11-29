@@ -116,7 +116,8 @@ local | ai_cloud | ai_local`), `kind` (`image | video`), `mediaUrl`, `thumbUrl`,
 
 O nome da pasta é o **nome da matéria** (`<slug-do-titulo>-<sufixo>`), para localizar no Explorer
 sem abrir o app. Pautas antigas (`pauta-<timestamp>-<rand>`) são renomeadas automaticamente ao abrir
-o app (o servidor expõe `POST /api/projects/:id/rename`).
+o app (o servidor expõe `POST /api/projects/:id/rename`). Se uma aba antiga tentar gravar com o id
+legado, o servidor **redireciona a gravação** para a pauta já renomeada — nada de pasta duplicada.
 
 ```
 projects/<slug-do-titulo>-<sufixo>/

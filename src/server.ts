@@ -39,6 +39,7 @@ import {
   saveLocalMedia,
 } from './server/local-media';
 import type { RadarScope } from './app/models/studio.models';
+import { isLegacyProjectId } from './app/models/project-id';
 import {
   generateStructuredShortScript,
   geminiTtsStatus,
@@ -823,8 +824,20 @@ app.put('/api/projects/:id', async (req, res) => {
     return;
   }
   try {
-    await writeProject(id, { ...body, id });
-    res.json({ ok: true, dir: projectDir(id) });
+    // Guarda de id legado: uma aba aberta com a lista antiga tentaria recriar
+    // `pauta-<timestamp>-<rand>`. Se já existe a mesma matéria com id legível,
+    // gravamos nela em vez de duplicar a pasta.
+    let destino = id;
+    if (isLegacyProjectId(id)) {
+      const lista = await listProjects();
+      const titulo = body.title.trim().toLowerCase();
+      const jaRenomeada = lista.find(
+        (p) => !isLegacyProjectId(p.id) && p.title.trim().toLowerCase() === titulo,
+      );
+      if (jaRenomeada) destino = jaRenomeada.id;
+    }
+    await writeProject(destino, { ...body, id: destino });
+    res.json({ ok: true, dir: projectDir(destino), id: destino });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Erro ao salvar o projeto.',
