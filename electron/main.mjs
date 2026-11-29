@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { createWriteStream, existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -273,6 +273,36 @@ function createWindow(url) {
   void mainWindow.loadURL(url);
 }
 
+/**
+ * Downloads do app (vídeo, legendas, pacote).
+ *
+ * O Chromium salva na pasta padrão do sistema (Videos), que nesta máquina é
+ * bloqueada pelo Windows ("Você não tem permissão para salvar neste local").
+ * Aqui gravamos numa pasta gravável do próprio app e abrimos o Explorer nela.
+ */
+function configurarDownloads() {
+  const destinoBase = app.isPackaged ? dadosPortateis() : APP_ROOT;
+  session.defaultSession.on('will-download', (_event, item) => {
+    try {
+      const pasta = join(destinoBase, 'exportacoes');
+      mkdirSync(pasta, { recursive: true });
+      const nome = item.getFilename() || 'canal-dark.mp4';
+      const destino = join(pasta, nome);
+      item.setSavePath(destino);
+      item.once('done', (_e, state) => {
+        if (state === 'completed') {
+          log(`download salvo em ${destino}`);
+          shell.showItemInFolder(destino);
+        } else {
+          log(`download não concluído (${state})`);
+        }
+      });
+    } catch (error) {
+      log(`falha ao preparar o download: ${error.message}`);
+    }
+  });
+}
+
 function buildMenu() {
   const template = [
     {
@@ -366,6 +396,7 @@ if (!hasLock) {
   });
 
   app.whenReady().then(() => {
+    configurarDownloads();
     void boot();
 
     app.on('activate', () => {

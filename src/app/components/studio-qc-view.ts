@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } 
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { SpeechPreview } from '../services/speech-preview';
+import { saveBlobAs } from '../services/save-file';
 import { RenderQueue } from '../services/render-queue';
 import type { RenderJobResultView } from '../services/render-queue';
 import { StudioStore, getSceneMediaList, splitTextIntoSubtitleCues } from '../services/studio-store';
@@ -1237,13 +1238,8 @@ export class StudioQcView {
   }
 
   private triggerBlobDownload(filename: string, blob: Blob): void {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    // Abre "Salvar como" quando o navegador suporta — evita cair na pasta
+    // padrão (Videos), que nesta máquina é bloqueada pelo Windows.
+    void saveBlobAs(blob, filename);
   }
 }
