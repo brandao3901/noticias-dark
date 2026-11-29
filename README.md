@@ -5,6 +5,27 @@ narração neural, avatar sincronizado à fala, legendas, capa e **publicação 
 
 Funciona local: nada de assinatura de vídeo, nada de nuvem. O estado de cada pauta vive em `projects/`.
 
+> **Documentação de referência:** [`SPEC.md`](SPEC.md) descreve o estado atual do sistema
+> (arquitetura, API, render, limites e o que não está implementado). Este README é o guia de uso;
+> [`RELATORIO-CANAL-DARK.md`](RELATORIO-CANAL-DARK.md) é o histórico de mudanças.
+
+---
+
+## O que o app faz hoje
+
+- **Descoberta** de pautas por feeds e por **radar de nichos** (tendências + histórias atemporais),
+  com viralidade e presets por personalidade.
+- **Dossiê** com GDELT, extração do artigo e checagem de fatos.
+- **Roteiro** gerado pelo Gemini com **motor de retenção** (auditoria de 7 critérios e reescritas).
+- **Mídia**: acervos licenciados (Wikimedia, Openverse, NASA, Pexels, Internet Archive), **ilustração
+  por IA local** e **arquivos do seu PC** (foto/vídeo até 300 MB).
+- **Voz do canal** única para todas as pautas: Kokoro offline (mistura de vozes), Gemini TTS ou Edge.
+- **Render** em três formatos — fotos, cartões e documento — com Ken Burns, avatar (canto ou bancada),
+  tarja fora da área do YouTube, legendas e áudio normalizado a −14 LUFS.
+- **Publicação** no YouTube (OAuth, upload resumível, capa, legendas, trava de canal) e agendamento.
+- **Desktop e portátil**: janela Electron (`npm run app`) ou executável com FFmpeg e modelos embutidos
+  (`npm run portatil`).
+
 ---
 
 ## Voz do canal (Kokoro, offline)
@@ -213,6 +234,8 @@ projects/<pautaId>/
 | `npm run dev` | Dev server com hot reload (porta 3000) |
 | `npm run build` | Build de produção em `dist/` |
 | `npm start` | Serve o build (SSR/Express) |
+| `npm run app` | Abre a janela desktop (Electron) |
+| `npm run portatil` | Gera o executável portátil em `release/` |
 | `npm run lint` | `tsc --noEmit` (tipos) |
 | `npm test` | Vitest |
 
@@ -239,17 +262,24 @@ projects/<pautaId>/
 ```
 src/
 ├── app/                      # cliente Angular (zoneless, signals)
-│   ├── components/           # discovery, dossier, script, media-voice, studio-qc, publish-panel…
+│   ├── components/           # discovery, radar, dossier, script, media-voice, studio-qc, publish-panel…
 │   ├── services/             # studio-store (estado), render-queue (SSE), speech-preview
 │   └── models/               # tipos compartilhados
-└── server/                   # servidor (Express + SSR)
+└── server/                   # servidor (Express + SSR), 29 módulos
     ├── feeds.ts research.ts  # descoberta, apuração, extração de mídia
-    ├── gemini.ts             # roteiro, metadados e TTS (Gemini)
-    ├── narration.ts          # Gemini TTS + Edge reserva, cache, envelope da boca
+    ├── radar.ts              # radar de nichos (tendências + atemporais, viralidade)
+    ├── gemini.ts             # roteiro, retenção, URL Context e TTS (Gemini)
+    ├── narration.ts kokoro.ts# motores de voz, mistura, cache e fallback
+    ├── media-providers.ts    # Openverse, NASA, Pexels + busca agregada
+    ├── local-media.ts        # arquivos do PC (upload, miniatura, remoção)
+    ├── imagegen.ts           # ilustração por IA (sd-turbo em CPU)
     ├── export-video.ts       # FFmpeg: Ken Burns, avatar, legendas, tarja
-    ├── youtube-*.ts          # OAuth, upload resumable, analytics, comentários
+    ├── news-card.ts document-page.ts # formatos "cartões" e "documento"
+    ├── youtube-*.ts          # OAuth, upload resumível, analytics, comentários
     ├── publish-*.ts          # metadados, cota, serviço de publicação
     └── render-jobs.ts        # fila de jobs com progresso via SSE
+electron/                     # shell desktop + empacotamento portátil
+python/                       # sidecars (Kokoro TTS, geração de imagem)
 ```
 
 ---
