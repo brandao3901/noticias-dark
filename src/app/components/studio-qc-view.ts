@@ -4,6 +4,7 @@ import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { SpeechPreview } from '../services/speech-preview';
 import { saveBlobAs } from '../services/save-file';
+import { slugifyTitle } from '../models/project-id';
 import { RenderQueue } from '../services/render-queue';
 import type { RenderJobResultView } from '../services/render-queue';
 import { StudioStore, getSceneMediaList, splitTextIntoSubtitleCues } from '../services/studio-store';
@@ -1220,7 +1221,9 @@ export class StudioQcView {
     try {
       const res = await fetch(videoUrl);
       if (!res.ok) throw new Error(`Falha ao buscar o vídeo (HTTP ${res.status}).`);
-      this.triggerBlobDownload(`short_${pauta.id}.mp4`, await res.blob());
+      // Nome do arquivo com o título da matéria: localiza no Explorer sem abrir o app.
+      const nomeArquivo = `short-${slugifyTitle(pauta.title) || pauta.id}.mp4`;
+      this.triggerBlobDownload(nomeArquivo, await res.blob());
     } catch (err) {
       this.renderMp4Error.set(err instanceof Error ? err.message : 'Erro ao baixar o vídeo.');
     }

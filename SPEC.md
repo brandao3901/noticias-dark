@@ -114,8 +114,12 @@ local | ai_cloud | ai_local`), `kind` (`image | video`), `mediaUrl`, `thumbUrl`,
 
 **Artefatos por pauta**
 
+O nome da pasta é o **nome da matéria** (`<slug-do-titulo>-<sufixo>`), para localizar no Explorer
+sem abrir o app. Pautas antigas (`pauta-<timestamp>-<rand>`) são renomeadas automaticamente ao abrir
+o app (o servidor expõe `POST /api/projects/:id/rename`).
+
 ```
-projects/<id>/
+projects/<slug-do-titulo>-<sufixo>/
 ├── project.json            # pauta completa
 ├── video.mp4               # Short 1080×1920
 ├── thumbnail.jpg
@@ -127,6 +131,8 @@ projects/<id>/
 ├── publish.json            # publicação, metadados, channelId
 └── media/                  # arquivos enviados do PC (fotos/vídeos) + miniaturas
 ```
+
+O download do vídeo também sai com o nome da matéria: `short-<slug>.mp4`.
 
 ---
 

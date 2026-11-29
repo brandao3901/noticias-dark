@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
+import { buildProjectId, isLegacyProjectId } from '../models/project-id';
 import type {
   DossierSourceItem,
   EditableScript,
@@ -522,9 +523,62 @@ export class StudioStore {
         if (!this.activePautaId() && merged.length > 0) this.activePautaId.set(merged[0].id);
         this.persist();
       }
+
+      // Pastas antigas (pauta-<timestamp>-<rand>) passam a ter o nome da matéria.
+      this.limparDuplicadasRenomeadas(merged);
+      await this.migrateLegacyProjectIds();
     } catch {
       // Sem servidor (build estático, por exemplo): segue só com o localStorage.
     }
+  }
+
+  /**
+   * Remove da lista local as pastas legadas que já foram renomeadas no servidor.
+   *
+   * Sem isso, o navegador manteria a pauta antiga (id `pauta-...`) e a nova
+   * (slug do título) ao mesmo tempo — duas entradas para a mesma matéria.
+   */
+  private limparDuplicadasRenomeadas(doServidor: PautaRecord[]): void {
+    const idsServidor = new Set(doServidor.map((p) => p.id));
+    const titulosServidor = new Map(doServidor.map((p) => [p.title.trim().toLowerCase(), p.id]));
+
+    const antes = this.pautas().length;
+    const limpas = this.pautas().filter((p) => {
+      if (!isLegacyProjectId(p.id) || idsServidor.has(p.id)) return true;
+      return !titulosServidor.has(p.title.trim().toLowerCase());
+    });
+    if (limpas.length !== antes) {
+      this.pautas.set(limpas);
+      const ativo = this.activePautaId();
+      if (ativo && !limpas.some((p) => p.id === ativo)) {
+        this.activePautaId.set(limpas[0]?.id ?? null);
+      }
+      this.persist();
+    }
+  }
+
+  /** Renomeia as pastas legadas para o titulo da materia (uma vez por sessao). */
+  private async migrateLegacyProjectIds(): Promise<void> {
+    const legadas = this.pautas().filter((p) => isLegacyProjectId(p.id));
+    if (!legadas.length) return;
+
+    for (const pauta of legadas) {
+      try {
+        const res = await firstValueFrom(
+          this.http.post<{ ok?: boolean; id?: string }>(
+            `/api/projects/${encodeURIComponent(pauta.id)}/rename`,
+            {},
+          ),
+        );
+        const novo = res?.id;
+        if (!novo || novo === pauta.id) continue;
+        this.pautas.update((list) => list.map((p) => (p.id === pauta.id ? { ...p, id: novo } : p)));
+        if (this.activePautaId() === pauta.id) this.activePautaId.set(novo);
+      } catch {
+        // Falhou renomear (pasta ocupada): mantem o id antigo, sem travar a tela.
+      }
+    }
+    this.persist();
   }
 
   /** Marca a pauta como publicada e guarda o vídeo do YouTube. */
@@ -693,7 +747,7 @@ export class StudioStore {
       (isSocialXUrl ? 'Pauta a partir de assunto (link do X preservado)' : parsed.hostname.replace(/^www\./, ''));
 
     const record: PautaRecord = {
-      id: `pauta-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: buildProjectId(fallbackTitle),
       url: normalized,
       title: fallbackTitle,
       editorial: params.editorial,

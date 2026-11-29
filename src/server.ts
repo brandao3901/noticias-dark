@@ -138,6 +138,7 @@ import {
 import {
   deleteProject,
   deleteRenderedVideo,
+  renameProjectToTitle,
   filePath,
   listProjects,
   projectDir,
@@ -829,6 +830,21 @@ app.put('/api/projects/:id', async (req, res) => {
       error: err instanceof Error ? err.message : 'Erro ao salvar o projeto.',
     });
   }
+});
+
+// Renomeia a pasta da pauta para o titulo da materia (facil localizacao).
+app.post('/api/projects/:id/rename', async (req, res) => {
+  const id = sanitizeProjectId(req.params['id'] ?? '');
+  if (!id) {
+    res.status(400).json({ error: 'Identificador de pauta invalido.' });
+    return;
+  }
+  const novoId = await renameProjectToTitle(id, typeof req.body?.title === 'string' ? req.body.title : undefined);
+  if (!novoId) {
+    res.status(409).json({ error: 'Nao foi possivel renomear a pauta (titulo vazio ou pasta existente).' });
+    return;
+  }
+  res.json({ ok: true, id: novoId });
 });
 
 app.delete('/api/projects/:id', async (req, res) => {

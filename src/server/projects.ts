@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type { PautaRecord } from '../app/models/studio.models';
+import { buildProjectId } from '../app/models/project-id';
 import { ffmpegBin, ffprobeBin } from './ffmpeg-bin';
 
 const execFileAsync = promisify(execFile);
@@ -116,6 +117,38 @@ export async function deleteProject(id: string): Promise<boolean> {
     await rm(dir, { recursive: true, force: true });
     return true;
   }
+}
+
+/**
+ * Renomeia a pasta da pauta para o título da matéria.
+ *
+ * A pauta é localizada pelo nome da pasta (`projects/<id>`). Ids antigos eram
+ * `pauta-<timestamp>-<rand>`; este renome deixa `<slug-do-titulo>-<sufixo>`.
+ * Fluxo: renomeia a pasta e regrava o project.json com o id novo.
+ */
+export async function renameProjectToTitle(id: string, title?: string): Promise<string | null> {
+  const project = await readProject(id);
+  if (!project) return null;
+
+  const titulo = (title ?? project.title ?? '').trim();
+  let novoId = buildProjectId(titulo || project.title || 'pauta');
+  let destino = projectDir(novoId);
+  let tentativas = 0;
+  while (existsSync(destino) && tentativas < 5) {
+    novoId = `${novoId}-${Math.random().toString(36).slice(2, 4)}`;
+    destino = projectDir(novoId);
+    tentativas += 1;
+  }
+  if (existsSync(destino)) return null;
+
+  try {
+    await rename(projectDir(id), destino);
+  } catch {
+    return null;
+  }
+
+  await writeProject(novoId, { ...project, id: novoId });
+  return novoId;
 }
 
 export interface RenderedVideoInfo {
