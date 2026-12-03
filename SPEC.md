@@ -235,8 +235,10 @@ avatar, legendas, áudio).
 | Saída | **1080×1920, 30 fps**, H.264 + AAC |
 | Áudio | `loudnorm` a **−14 LUFS** |
 | Formatos | `fotos` (foto + fundo desfocado), `cartões` (tipografia), `documento` (página da fonte) |
-| Compostagem da foto | fundo desfocado 1620×2880 + frente inteira (`force_original_aspect_ratio=decrease`); shots de detalhe preenchem com `increase`+crop |
-| Ken Burns | `zoompan` com **pré-ampliação 2×** (evita tremor) |
+| Compostagem da foto | fundo desfocado 1620×2880 + foto **inteira** sobre ele (`force_original_aspect_ratio=decrease`) |
+| Planos por cena | **1 mídia = 1 plano** com a duração inteira da cena (sem re-enquadrar no meio da fala) |
+| Ken Burns | `zoompan` contínuo **100% → 104%** na cena toda, sem pan, com pré-ampliação 2× (evita tremor); **não** se aplica a imagem com texto ou menor que 1600 px |
+| Imagem com texto | `hasText` (checkbox por mídia ou nome `screenshot/print/captura/tela`) → imagem parada e inteira |
 | Transições | corte, flash, punch (assadas no segmento); documento tem fade de 0,22 s |
 | Avatar | `full` (tela), **`pip`** (canto, quando há foto) e **`desk`** (bancada, quando não há foto) |
 | Tarja da notícia | em **1420–1580 px** (fora da área que o YouTube cobre) |
@@ -287,7 +289,10 @@ Regras:
 
 ### Arquivos do PC
 - upload até **300 MB**; `jpg/jpeg/png/webp/gif/avif` e `mp4/webm/mov/m4v`;
+- **toda imagem é normalizada** no upload: AVIF/WEBP/GIF → JPG (ou PNG com transparência).
+  Sem isso o FFmpeg não abre o arquivo com `-loop 1` e a cena cairia no cenário padrão;
 - miniatura automática (imagem 480 px; vídeo = frame em 1 s) e duração por `ffprobe`;
+- imagem abaixo de 800 px é marcada `lowResolution` e **nunca** recebe movimento;
 - guardados em `projects/<pauta>/media/`, com `localPath` **relativo** (portátil continua válido);
 - remoção limpa as referências nas cenas;
 - no "Mídia da cena", se a busca não achar, a interface oferece **"Não achou? Enviar foto do PC"**.

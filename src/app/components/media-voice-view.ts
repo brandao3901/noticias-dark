@@ -219,6 +219,21 @@ import { StudioStore, getSceneMediaList } from '../services/studio-store';
                               </div>
                             </div>
                             <div class="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                (click)="toggleAssetHasText(pauta.id, scene.id, asset)"
+                                [title]="
+                                  asset.hasText
+                                    ? 'Tem texto: o render mantém a imagem parada (clique para permitir zoom)'
+                                    : 'Sem texto: clique se a imagem tiver texto, para não aplicar zoom'
+                                "
+                                class="rounded p-1"
+                                [class.text-[#f0aa4b]]="asset.hasText"
+                                [class.text-slate-500]="!asset.hasText"
+                                [class.hover:bg-white/10]="true"
+                              >
+                                <mat-icon class="text-[14px]">{{ asset.hasText ? 'visibility_lock' : 'text_fields' }}</mat-icon>
+                              </button>
                               @if (!first) {
                                 <button
                                   type="button"
@@ -721,6 +736,11 @@ export class MediaVoiceView {
   readonly articleMedia = computed<MediaAsset[]>(
     () => this.store.activePauta()?.dossier.articleMedia ?? [],
   );
+
+  /** Liga/desliga "tem texto" na mídia: o render mantém a imagem parada. */
+  toggleAssetHasText(pautaId: string, sceneId: string, asset: MediaAsset): void {
+    this.store.toggleAssetHasText(pautaId, sceneId, asset);
+  }
 
   sceneAssets(scene: ScriptScene): MediaAsset[] {
     return getSceneMediaList(scene);

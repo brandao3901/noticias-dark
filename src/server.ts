@@ -1068,6 +1068,9 @@ function parseRenderRequest(body: Record<string, unknown> | undefined): {
                 thumbUrl: typeof m['thumbUrl'] === 'string' ? m['thumbUrl'] : '',
                 // Arquivo local (upload do usuário / IA): sem isso a cena cai no cenário padrão.
                 localPath: typeof m['localPath'] === 'string' ? m['localPath'] : undefined,
+                width: Number(m['width']) || undefined,
+                height: Number(m['height']) || undefined,
+                hasText: m['hasText'] === true,
               }))
           : [],
       };
@@ -2035,6 +2038,9 @@ app.post('/api/studio/render/:id', async (req, res) => {
         thumbUrl: media.thumbUrl,
         // Arquivo local (upload do usuário / IA): o render lê do disco.
         localPath: media.localPath,
+        width: media.width,
+        height: media.height,
+        hasText: media.hasText === true,
       })),
   }));
 

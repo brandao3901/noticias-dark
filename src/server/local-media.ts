@@ -19,6 +19,11 @@ const execFileAsync = promisify(execFile);
  */
 
 const IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif']);
+/**
+ * Formatos que o render não abre com `-loop 1` (ou abre de forma instável).
+ * São reconvertidos para JPG/PNG no upload — senão a cena cai no cenário padrão.
+ */
+const FORMATOS_PARA_NORMALIZAR = new Set(['avif', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'heic', 'heif']);
 const VIDEO_EXT = new Set(['mp4', 'webm', 'mov', 'm4v']);
 
 export const LOCAL_MEDIA_MAX_BYTES = 300 * 1024 * 1024;
@@ -126,6 +131,56 @@ async function makeThumbnail(pautaId: string, filePath: string, kind: 'image' | 
   }
 }
 
+/** Converte a imagem para JPG/PNG (mantém PNG quando há transparência). */
+async function normalizarImagem(
+  pautaId: string,
+  filePath: string,
+  nomeArquivo: string,
+): Promise<{ filePath: string; nome: string }> {
+  const ext = extname(filePath).replace('.', '').toLowerCase();
+  if (!FORMATOS_PARA_NORMALIZAR.has(ext)) return { filePath, nome: nomeArquivo };
+
+  let alfa = false;
+  try {
+    const { stdout } = await execFileAsync(
+      ffprobeBin(),
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=pix_fmt', '-of', 'csv=p=0', filePath],
+      { timeout: 15_000, windowsHide: true },
+    );
+    const pixFmt = stdout.trim().toLowerCase();
+    alfa = pixFmt.includes('a') || ext === 'gif' || ext === 'png';
+  } catch {
+    alfa = false;
+  }
+
+  const novoNome = nomeArquivo.replace(/\.[a-z0-9]+$/i, alfa ? '.png' : '.jpg');
+  const destino = join(mediaDir(pautaId), novoNome);
+
+  try {
+    await execFileAsync(
+      ffmpegBin(),
+      [
+        '-y',
+        '-v',
+        'error',
+        '-i',
+        filePath,
+        '-frames:v',
+        '1',
+        ...(alfa ? [] : ['-q:v', '2']),
+        destino,
+      ],
+      { timeout: 60_000, windowsHide: true },
+    );
+    if (existsSync(destino) && existsSync(filePath) && destino !== filePath) {
+      await rm(filePath, { force: true });
+    }
+    return { filePath: destino, nome: novoNome };
+  } catch {
+    return { filePath, nome: nomeArquivo };
+  }
+}
+
 export interface SavedLocalMedia {
   asset: MediaAsset;
   filePath: string;
@@ -159,17 +214,28 @@ export async function saveLocalMedia(params: {
 
   const ext = extname(params.originalName).replace('.', '').toLowerCase();
   const hash = createHash('sha1').update(params.buffer).digest('hex').slice(0, 8);
-  const fileName = `${slugify(params.originalName)}-${hash}.${ext}`;
+  const nomeBase = `${slugify(params.originalName)}-${hash}`;
+  const fileName = `${nomeBase}.${ext}`;
   const filePath = join(dir, fileName);
   await writeFile(filePath, params.buffer);
 
+  // AVIF/WEBP/GIF não abrem no FFmpeg do render com `-loop 1`: normaliza agora.
+  const normalizado =
+    kind === 'image'
+      ? await normalizarImagem(params.pautaId, filePath, fileName)
+      : { filePath, nome: fileName };
+  const arquivoFinal = normalizado.filePath;
+  const nomeFinal = normalizado.nome;
+
   const thumbName = `thumb-${slugify(params.originalName)}-${hash}.jpg`;
-  await makeThumbnail(params.pautaId, filePath, kind, thumbName);
+  await makeThumbnail(params.pautaId, arquivoFinal, kind, thumbName);
   const hasThumb = existsSync(join(dir, thumbName));
 
-  const probe = await probeMedia(filePath);
+  const probe = await probeMedia(arquivoFinal);
   const now = new Date().toISOString();
-  const publicUrl = `/api/projects/${params.pautaId}/media/${fileName}`;
+  const publicUrl = `/api/projects/${params.pautaId}/media/${nomeFinal}`;
+  const baixaResolucao =
+    kind === 'image' && probe.width > 0 && Math.min(probe.width, probe.height) < 800;
 
   const asset: MediaAsset = {
     id: `local-${hash}`,
@@ -197,7 +263,9 @@ export async function saveLocalMedia(params: {
             : 'square'
         : 'vertical',
     durationSec: probe.durationSec ?? undefined,
-    localPath: relativeToRoot(filePath),
+    localPath: relativeToRoot(arquivoFinal),
+    lowResolution: baixaResolucao || undefined,
+    hasText: /(screenshot|print|printscreen|captura|tela|whatsapp)/i.test(params.originalName) || undefined,
   };
 
   if (params.rightsConfirmed !== false) {

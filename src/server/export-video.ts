@@ -39,6 +39,11 @@ export interface RenderSceneInput {
     thumbUrl: string;
     /** Imagem gerada por IA: arquivo local, sem passar por HTTP. */
     localPath?: string;
+    /** Dimensões conhecidas: imagem pequena não recebe movimento. */
+    width?: number;
+    height?: number;
+    /** Print/texto: nunca aplica zoom (atrapalha a leitura). */
+    hasText?: boolean;
   }>;
   narration?: string;
   avatarMode?: 'full' | 'pip' | 'hidden';
@@ -144,55 +149,100 @@ function resolveLabelFontPath(): string | null {
  * deslocamento vira meio pixel e o olho lê como movimento contínuo. As
  * transições de troca de imagem (flash/punch) continuam iguais.
  */
-function buildKenBurnsFilter(
-  segmentIndex: number,
-  durationSec: number,
-  options: { punch?: boolean } = {},
-): string {
+function buildKenBurnsFilter(durationSec: number): string {
   const fps = 30;
   const frames = Math.max(2, Math.round(durationSec * fps));
-  const variant = segmentIndex % 6;
-  const dz = 0.10 / frames; // 10% de zoom ao longo do shot
 
-  // `punch`: 4 quadros (≈0,13 s) começando em 1,08 e caindo para o zoom normal.
-  const punch = options.punch ? 'if(lt(on,4),1.08-0.02*on,1.0)' : null;
-
-  const zoomIn = punch ? `${punch}+${dz.toFixed(6)}*(on-4)` : `1+${dz.toFixed(6)}*on`;
-  const zoomOut = punch ? `${punch}+${(1.10 + dz * frames).toFixed(6)}-${dz.toFixed(6)}*on` : `1.10-${dz.toFixed(6)}*on`;
-
-  // Posição em fração da área disponível (0 = borda, 0.5 = centro). Sem
-  // `if(eq(zoom,1))`: o salto no primeiro quadro era parte do tremor.
-  const frac = (from: number, to: number): string =>
-    `(${from.toFixed(3)}+(${(to - from).toFixed(3)})*on/${frames})`;
-  const xAt = (from: number, to: number): string => `(iw-iw/zoom)*${frac(from, to)}`;
-  const yAt = (from: number, to: number): string => `(ih-ih/zoom)*${frac(from, to)}`;
-  const centered = '(iw-iw/zoom)*0.5';
-
-  // Entrada ampliada 2×: é o que elimina o passo de 1 px (tremor).
+  // Ken Burns contínuo: 100% → 104% no MESMO enquadramento, sem pan.
+  // Um único movimento para a cena inteira — nada de reenquadrar no meio da
+  // fala (que cortava rosto e tornava print/texto ilegível).
+  const dz = 0.04 / frames;
   const upscale = ',scale=2160:3840:flags=lanczos';
-  const zoompan = (z: string, x: string, y: string): string =>
-    `,zoompan=z='${z}':x='${x}':y='${y}':d=1:s=1080x1920:fps=${fps}`;
+  return (
+    `${upscale},zoompan=z='1+${dz.toFixed(6)}*on'` +
+    `:x='(iw-iw/zoom)*0.5':y='(ih-ih/zoom)*0.42':d=1:s=1080x1920:fps=${fps}`
+  );
+}
 
-  switch (variant) {
-    case 1:
-      // afastamento
-      return `${upscale}${zoompan(zoomOut, centered, '(ih-ih/zoom)*0.5')}`;
-    case 2:
-      // pan esquerda -> direita
-      return `${upscale}${zoompan('1.12', xAt(0.32, 0.68), '(ih-ih/zoom)*0.5')}`;
-    case 3:
-      // pan direita -> esquerda
-      return `${upscale}${zoompan('1.12', xAt(0.68, 0.32), '(ih-ih/zoom)*0.5')}`;
-    case 4:
-      // diagonal (baixo-direita -> cima-esquerda)
-      return `${upscale}${zoompan(zoomIn, xAt(0.38, 0.56), yAt(0.38, 0.56))}`;
-    case 5:
-      // diagonal oposta
-      return `${upscale}${zoompan(zoomIn, xAt(0.56, 0.38), yAt(0.56, 0.38))}`;
-    default:
-      // aproximação central
-      return `${upscale}${zoompan(zoomIn, centered, '(ih-ih/zoom)*0.5')}`;
+/** Cache de imagens antigas (AVIF/WEBP) já convertidas para o render. */
+const imagensConvertidas = new Map<string, string>();
+
+/**
+ * AVIF/WEBP/GIF não abrem no FFmpeg com `-loop 1`.
+ *
+ * Arquivos enviados antes da normalização no upload passam por aqui: converte
+ * uma vez para PNG dentro da pasta de trabalho e usa o PNG no segmento.
+ */
+async function garantirImagemRenderizavel(
+  caminho: string,
+  workDir: string,
+  indice: number,
+): Promise<string> {
+  if (/\.(jpe?g|png)$/i.test(caminho)) return caminho;
+  const emCache = imagensConvertidas.get(caminho);
+  if (emCache && existsSync(emCache)) return emCache;
+
+  const destino = join(workDir, `norm_${indice}.png`);
+  try {
+    await execFileAsync(
+      ffmpegBin(),
+      ['-y', '-v', 'error', '-i', caminho, '-frames:v', '1', destino],
+      { timeout: 60_000, windowsHide: true },
+    );
+    if (existsSync(destino)) {
+      imagensConvertidas.set(caminho, destino);
+      return destino;
+    }
+  } catch {
+    // Sem conversão: segue com o arquivo original.
   }
+  return caminho;
+}
+
+/** Dimensões de imagens locais (cache por arquivo). */
+const dimensoesCache = new Map<string, { largura: number; altura: number }>();
+
+async function dimensoesDaImagem(caminho: string): Promise<{ largura: number; altura: number } | null> {
+  const emCache = dimensoesCache.get(caminho);
+  if (emCache) return emCache;
+  try {
+    const { stdout } = await execFileAsync(
+      ffprobeBin(),
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', caminho],
+      { timeout: 15_000, windowsHide: true },
+    );
+    const [largura, altura] = stdout.trim().split(',').map((n) => Number(n));
+    if (!largura || !altura) return null;
+    const valor = { largura, altura };
+    dimensoesCache.set(caminho, valor);
+    return valor;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * O movimento é permitido nesta imagem?
+ *
+ * Print/texto: nunca (atrapalha a leitura). Imagem com menos de 1600 px no lado
+ * menor: nunca (o zoom só amplia o borrão). Sem dimensões conhecidas: segue.
+ */
+async function permiteMovimento(
+  item: { hasText?: boolean; width?: number; height?: number; mediaUrl?: string; localPath?: string } | null,
+  localMedia: { path: string; kind: 'image' | 'video' } | null,
+): Promise<boolean> {
+  if (!item) return false;
+  // Print/texto (campo explícito ou nome do arquivo antigo): nunca mexe.
+  if (item.hasText) return false;
+  const nomeComTexto = /\b(screenshot|print|printscreen|captura|tela|whatsapp)\b/i;
+  if (nomeComTexto.test(item.mediaUrl ?? '') || nomeComTexto.test(item.localPath ?? '')) return false;
+  let menorLado = item.width && item.height ? Math.min(item.width, item.height) : 0;
+  if (!menorLado && localMedia?.kind === 'image') {
+    const dims = await dimensoesDaImagem(localMedia.path);
+    if (dims) menorLado = Math.min(dims.largura, dims.altura);
+  }
+  if (menorLado && menorLado < 1600) return false;
+  return true;
 }
 
 /** Transição de entrada do shot (assada no segmento, sem grafo extra). */
@@ -351,7 +401,7 @@ function buildCardFilters(params: {
 
   if (params.headline?.trim()) {
     filters.push(
-      `drawtext=fontfile=${LABEL_FONT_FILE}:textfile=card-titulo.txt:x=(w-text_w)/2:y=h*0.14:fontsize=54:line_spacing=14:fontcolor=white:box=1:boxcolor=black@0.68:boxborderw=26:enable='between(t,0.12,2.0)'`,
+      `drawtext=fontfile=${LABEL_FONT_FILE}:textfile=card-titulo.txt:x=64:y=h*0.10:fontsize=50:line_spacing=13:fontcolor=white:box=1:boxcolor=black@0.72:boxborderw=24:enable='between(t,0.12,2.0)'`,
     );
   }
 
@@ -361,7 +411,7 @@ function buildCardFilters(params: {
     // O CTA já entra como última linha do mesmo arquivo: um único drawtext,
     // sem risco de sobrepor a legenda ou a si mesmo.
     filters.push(
-      `drawtext=fontfile=${LABEL_FONT_FILE}:textfile=card-fechamento.txt:x=(w-text_w)/2:y=h*0.10:fontsize=48:line_spacing=12:fontcolor=white:box=1:boxcolor=black@0.72:boxborderw=24:enable='between(t,${start.toFixed(2)},${end.toFixed(2)})'`,
+      `drawtext=fontfile=${LABEL_FONT_FILE}:textfile=card-fechamento.txt:x=64:y=h*0.08:fontsize=46:line_spacing=12:fontcolor=white:box=1:boxcolor=black@0.74:boxborderw=22:enable='between(t,${start.toFixed(2)},${end.toFixed(2)})'`,
     );
   }
 
@@ -806,35 +856,33 @@ export async function renderVerticalShortMp4(params: {
       }
 
       const items = scene.mediaItems.slice(0, 4);
-      // Shots de ~2,8 s mesmo com uma única foto: quando falta mídia, o mesmo
-      // arquivo entra com recorte diferente (wide / médio / detalhe).
-      const maxShotSec = dynamicsHigh ? 2.8 : 10;
-      const shotCount = Math.max(1, Math.min(4, Math.ceil(sceneDur / maxShotSec)));
+      // Uma foto = UM plano da cena inteira.
+      //
+      // Antes a cena era fatiada a cada 2,8 s e o mesmo arquivo era reenquadrado
+      // (1× · 1,28× · 1,6×): a imagem "pulava" no meio da fala, cortava rosto e
+      // tornava print/texto ilegível. Agora o número de planos é o número de
+      // mídias da cena, e cada mídia fica com o enquadramento fixo.
+      const shotCount = Math.max(1, Math.min(4, items.length || 1));
 
-      const shotDurations: number[] =
-        shotCount === 1
-          ? [sceneDur]
-          : (() => {
-              // Primeiro shot curto: o primeiro corte precisa acontecer cedo.
-              const first = Math.min(1.5, Math.max(1.0, sceneDur * 0.18));
-              const rest = (sceneDur - first) / (shotCount - 1);
-              const values = [first, ...Array.from({ length: shotCount - 1 }, () => rest)];
-              const sum = values.reduce((acc, value) => acc + value, 0);
-              values[values.length - 1] += sceneDur - sum;
-              return values;
-            })();
+      const shotDurations: number[] = Array.from({ length: shotCount }, () => sceneDur / shotCount);
 
       for (let shotIndex = 0; shotIndex < shotDurations.length; shotIndex++) {
         const shotDur = Math.max(1.0, Number(shotDurations[shotIndex].toFixed(2)));
         const item = items.length ? items[shotIndex % items.length] : null;
-        const cropVariant = items.length > 1 ? 0 : shotIndex % 3;
+        // Enquadramento fixo: sem re-crop no meio da cena.
+        const cropVariant = 0;
         let localMedia: { path: string; kind: 'image' | 'video' } | null = null;
 
         if (item) {
           // Imagem gerada por IA já está no disco: o render lê direto.
           const caminhoLocal = resolveLocalMediaPath(item.localPath);
           if (caminhoLocal) {
-            localMedia = { path: caminhoLocal, kind: item.kind === 'video' ? 'video' : 'image' };
+            const ehImagem = item.kind !== 'video';
+            // AVIF/WEBP antigos são convertidos uma vez para PNG na pasta de trabalho.
+            const utilizavel = ehImagem
+              ? await garantirImagemRenderizavel(caminhoLocal, workDir, assetCounter++)
+              : caminhoLocal;
+            localMedia = { path: utilizavel, kind: ehImagem ? 'image' : 'video' };
           }
         }
 
@@ -879,8 +927,8 @@ export async function renderVerticalShortMp4(params: {
                 : 'cut';
 
         const motionFilter =
-          isStill && motionEnabled
-            ? buildKenBurnsFilter(segIdx, shotDur, { punch: transition === 'punch' })
+          isStill && motionEnabled && (await permiteMovimento(item, localMedia))
+            ? buildKenBurnsFilter(shotDur)
             : '';
         const segmentFilter = `${buildTransitionFilter(transition)}${buildSegmentFilter('')}`;
 
@@ -932,7 +980,7 @@ export async function renderVerticalShortMp4(params: {
               ? [
                   '-filter_complex',
                   buildStillFilterComplex(
-                    buildKenBurnsFilter(segIdx, shotDur, { punch: transition === 'punch' }),
+                    buildKenBurnsFilter(shotDur),
                     transition,
                     1,
                   ),
@@ -1011,7 +1059,7 @@ export async function renderVerticalShortMp4(params: {
 
     // Cards: `textfile` evita escapar acento e quebra de linha no drawtext.
     if (params.headline?.trim()) {
-      await writeFile(join(workDir, 'card-titulo.txt'), wrapForCard(params.headline, 22), 'utf8');
+      await writeFile(join(workDir, 'card-titulo.txt'), wrapForCard(params.headline, 18), 'utf8');
     }
     if (params.closingText?.trim()) {
       await writeFile(
@@ -1198,7 +1246,7 @@ export async function renderVerticalShortMp4(params: {
           '(W-w)/2',
           'H-h-520',
         );
-        addWindows(pipWindows, needsSplit ? 'avsrcP' : '2:v', 'scale=340:-1', 'W-w-36', pipY);
+        addWindows(pipWindows, needsSplit ? 'avsrcP' : '2:v', 'scale=300:-1', 'W-w-28', pipY);
         // Bancada (cenário de estúdio): apresentador maior, base na linha da mesa.
         addWindows(deskWindows, needsSplit ? 'avsrcD' : '2:v', 'scale=640:-1', '(W-w)/2', '1002-h');
       }

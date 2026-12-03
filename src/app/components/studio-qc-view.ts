@@ -1070,6 +1070,9 @@ export class StudioQcView {
             thumbUrl: m.thumbUrl,
             // Arquivo local (enviado pelo usuário ou gerado por IA): o render lê do disco.
             localPath: m.localPath,
+            width: m.width,
+            height: m.height,
+            hasText: m.hasText,
           })),
         })),
         srtContent,

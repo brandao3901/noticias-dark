@@ -2073,6 +2073,30 @@ export class StudioStore {
     }
   }
 
+  /** Marca/desmarca a mídia como "tem texto": o render mantém a imagem parada. */
+  toggleAssetHasText(pautaId: string, sceneId: string, asset: MediaAsset): void {
+    const novoValor = !asset.hasText;
+    this.pautas.update((list) =>
+      list.map((p) => {
+        if (p.id !== pautaId || !p.script) return p;
+        return {
+          ...p,
+          script: {
+            ...p.script,
+            scenes: p.script.scenes.map((sc) => {
+              if (sc.id !== sceneId) return sc;
+              const atualizados = getSceneMediaList(sc).map((a) =>
+                a.id === asset.id ? { ...a, hasText: novoValor } : a,
+              );
+              return { ...sc, mediaAssets: atualizados, mediaAsset: atualizados[0] ?? null };
+            }),
+          },
+        };
+      }),
+    );
+    this.persist();
+  }
+
   /** Anexa uma mídia local já enviada a uma cena. */
   attachLocalMedia(pautaId: string, sceneId: string, asset: MediaAsset): void {
     this.addSceneMedia(pautaId, sceneId, asset, false);

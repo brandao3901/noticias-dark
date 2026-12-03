@@ -239,6 +239,10 @@ export interface MediaAsset {
   height: number;
   orientation: 'vertical' | 'horizontal' | 'square';
   durationSec?: number;
+  /** Print/texto: o render não aplica zoom (atrapalha a leitura). */
+  hasText?: boolean;
+  /** Imagem pequena: o render não aplica zoom (evita borrão). */
+  lowResolution?: boolean;
   /** Arquivo local (imagem gerada por IA) — o render lê do disco, sem HTTP. */
   localPath?: string;
 }
