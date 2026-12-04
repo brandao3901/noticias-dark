@@ -1073,6 +1073,7 @@ export class StudioQcView {
             width: m.width,
             height: m.height,
             hasText: m.hasText,
+            continuous: m.continuous,
           })),
         })),
         srtContent,

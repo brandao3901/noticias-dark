@@ -239,6 +239,8 @@ export interface MediaAsset {
   height: number;
   orientation: 'vertical' | 'horizontal' | 'square';
   durationSec?: number;
+  /** Vídeo contínuo: segue nas próximas cenas sem reiniciar. */
+  continuous?: boolean;
   /** Print/texto: o render não aplica zoom (atrapalha a leitura). */
   hasText?: boolean;
   /** Imagem pequena: o render não aplica zoom (evita borrão). */

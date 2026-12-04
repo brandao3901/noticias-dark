@@ -219,6 +219,23 @@ import { StudioStore, getSceneMediaList } from '../services/studio-store';
                               </div>
                             </div>
                             <div class="flex items-center gap-0.5 shrink-0">
+                              @if (asset.kind === 'video') {
+                                <button
+                                  type="button"
+                                  (click)="toggleAssetContinuous(pauta.id, scene.id, asset)"
+                                  [title]="
+                                    asset.continuous
+                                      ? 'Contínuo: segue até a cena ' + continuousUntil(pauta, scene.id)
+                                      : 'Ligar vídeo contínuo: continua nas próximas cenas em vez de reiniciar'
+                                  "
+                                  class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                                  [class.bg-[#e59a38]]="asset.continuous"
+                                  [class.text-[#0a0d12]]="asset.continuous"
+                                  [class.text-slate-400]="!asset.continuous"
+                                >
+                                  {{ asset.continuous ? 'contínuo → ' + continuousUntil(pauta, scene.id) : 'contínuo' }}
+                                </button>
+                              }
                               <button
                                 type="button"
                                 (click)="toggleAssetHasText(pauta.id, scene.id, asset)"
@@ -736,6 +753,27 @@ export class MediaVoiceView {
   readonly articleMedia = computed<MediaAsset[]>(
     () => this.store.activePauta()?.dossier.articleMedia ?? [],
   );
+
+  /** Liga/desliga o vídeo contínuo (segue nas próximas cenas). */
+  toggleAssetContinuous(pautaId: string, sceneId: string, asset: MediaAsset): void {
+    this.store.toggleAssetContinuous(pautaId, sceneId, asset);
+  }
+
+  /**
+   * Até qual cena o vídeo contínuo segue: para quando a próxima cena tem mídia.
+   * Devolve o número da última cena coberta (1-based), para mostrar no card.
+   */
+  continuousUntil(pauta: PautaRecord, sceneId: string): number {
+    const scenes = pauta.script?.scenes ?? [];
+    const inicio = scenes.findIndex((s) => s.id === sceneId);
+    if (inicio < 0) return 0;
+    let fim = inicio;
+    for (let i = inicio + 1; i < scenes.length; i += 1) {
+      if (getSceneMediaList(scenes[i]).length > 0) break;
+      fim = i;
+    }
+    return scenes[fim]?.order ?? inicio + 1;
+  }
 
   /** Liga/desliga "tem texto" na mídia: o render mantém a imagem parada. */
   toggleAssetHasText(pautaId: string, sceneId: string, asset: MediaAsset): void {

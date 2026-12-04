@@ -44,6 +44,8 @@ export interface RenderSceneInput {
     height?: number;
     /** Print/texto: nunca aplica zoom (atrapalha a leitura). */
     hasText?: boolean;
+    /** Vídeo contínuo: segue nas próximas cenas sem reiniciar. */
+    continuous?: boolean;
   }>;
   narration?: string;
   avatarMode?: 'full' | 'pip' | 'hidden';
@@ -654,6 +656,32 @@ export async function renderVerticalShortMp4(params: {
       }
     };
 
+    /**
+     * Vídeo contínuo: a cena onde ele foi anexado abre um "trecho" que segue
+     * para as cenas seguintes enquanto elas não tiverem mídia própria. Cada cena
+     * do trecho recebe o deslocamento acumulado (`-ss`), então o vídeo continua
+     * de onde parou em vez de reiniciar do zero.
+     */
+    const planoContinuo = new Map<
+      number,
+      { item: RenderSceneInput['mediaItems'][number]; offset: number }
+    >();
+    for (let inicio = 0; inicio < plannedDurations.length; inicio++) {
+      const itensInicio = params.scenes[inicio]?.mediaItems ?? [];
+      const continuo = itensInicio.find((m) => m.continuous === true && m.kind === 'video');
+      if (!continuo) continue;
+
+      // O trecho vale até o fim da pauta: cenas com mídia própria "pausam" o
+      // vídeo (mostram a mídia delas) e as seguintes retomam de onde parou.
+      let offset = 0;
+      for (let cena = inicio; cena < plannedDurations.length; cena++) {
+        const itensDaCena = params.scenes[cena]?.mediaItems ?? [];
+        if (cena > inicio && itensDaCena.length > 0) continue; // pausa, não encerra
+        planoContinuo.set(cena, { item: continuo, offset });
+        offset += sceneDurations[cena];
+      }
+    }
+
     for (let sceneIndex = 0; sceneIndex < plannedDurations.length; sceneIndex++) {
       const scene = params.scenes[sceneIndex];
       const sceneDur = sceneDurations[sceneIndex];
@@ -868,7 +896,12 @@ export async function renderVerticalShortMp4(params: {
 
       for (let shotIndex = 0; shotIndex < shotDurations.length; shotIndex++) {
         const shotDur = Math.max(1.0, Number(shotDurations[shotIndex].toFixed(2)));
-        const item = items.length ? items[shotIndex % items.length] : null;
+        const trechoContinuo = items.length === 0 ? planoContinuo.get(sceneIndex) : undefined;
+        const item = items.length
+          ? items[shotIndex % items.length]
+          : (trechoContinuo?.item ?? null);
+        // Em cena de continuidade, avança o vídeo em vez de recomeçar.
+        const seekVideo = trechoContinuo ? trechoContinuo.offset : 0;
         // Enquadramento fixo: sem re-crop no meio da cena.
         const cropVariant = 0;
         let localMedia: { path: string; kind: 'image' | 'video' } | null = null;
@@ -935,6 +968,9 @@ export async function renderVerticalShortMp4(params: {
         const ffmpegArgs: string[] = ['-y'];
         if (localMedia) {
           if (localMedia.kind === 'video') {
+            if (seekVideo > 0.05) {
+              ffmpegArgs.push('-ss', seekVideo.toFixed(3));
+            }
             ffmpegArgs.push('-stream_loop', '-1', '-t', String(shotDur), '-i', localMedia.path);
           } else {
             ffmpegArgs.push('-loop', '1', '-framerate', '30', '-t', String(shotDur), '-i', localMedia.path);

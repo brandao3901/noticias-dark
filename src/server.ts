@@ -1071,6 +1071,7 @@ function parseRenderRequest(body: Record<string, unknown> | undefined): {
                 width: Number(m['width']) || undefined,
                 height: Number(m['height']) || undefined,
                 hasText: m['hasText'] === true,
+                continuous: m['continuous'] === true,
               }))
           : [],
       };
@@ -2041,6 +2042,7 @@ app.post('/api/studio/render/:id', async (req, res) => {
         width: media.width,
         height: media.height,
         hasText: media.hasText === true,
+        continuous: media.continuous === true,
       })),
   }));
 
