@@ -2073,6 +2073,62 @@ export class StudioStore {
     }
   }
 
+  /** Corte do vídeo: segundos inicial e final (0/undefined = usar inteiro). */
+  setAssetTrim(
+    pautaId: string,
+    sceneId: string,
+    assetId: string,
+    inicio: number | null,
+    fim: number | null,
+  ): void {
+    this.atualizarAssetDaCena(pautaId, sceneId, assetId, (asset) => ({
+      ...asset,
+      trimStart: inicio && inicio > 0 ? inicio : undefined,
+      trimEnd: fim && fim > 0 ? fim : undefined,
+    }));
+  }
+
+  /** Limite do trecho contínuo: cena onde o vídeo para (undefined = fim da pauta). */
+  setAssetContinuousUntil(
+    pautaId: string,
+    sceneId: string,
+    assetId: string,
+    ateSceneId: string | null,
+  ): void {
+    this.atualizarAssetDaCena(pautaId, sceneId, assetId, (asset) => ({
+      ...asset,
+      continuousUntilSceneId: ateSceneId || undefined,
+    }));
+  }
+
+  /** Helper: aplica uma mudança em um asset específico de uma cena. */
+  private atualizarAssetDaCena(
+    pautaId: string,
+    sceneId: string,
+    assetId: string,
+    mudanca: (asset: MediaAsset) => MediaAsset,
+  ): void {
+    this.pautas.update((list) =>
+      list.map((p) => {
+        if (p.id !== pautaId || !p.script) return p;
+        return {
+          ...p,
+          script: {
+            ...p.script,
+            scenes: p.script.scenes.map((sc) => {
+              if (sc.id !== sceneId) return sc;
+              const atualizados = getSceneMediaList(sc).map((a) =>
+                a.id === assetId ? mudanca(a) : a,
+              );
+              return { ...sc, mediaAssets: atualizados, mediaAsset: atualizados[0] ?? null };
+            }),
+          },
+        };
+      }),
+    );
+    this.persist();
+  }
+
   /** Vídeo contínuo: segue nas próximas cenas sem reiniciar do zero. */
   toggleAssetContinuous(pautaId: string, sceneId: string, asset: MediaAsset): void {
     const novoValor = !asset.continuous;

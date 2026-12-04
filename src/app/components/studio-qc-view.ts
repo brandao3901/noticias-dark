@@ -1060,6 +1060,7 @@ export class StudioQcView {
         pautaId: pauta.id,
         mode,
         scenes: pauta.script.scenes.map((sc) => ({
+          id: sc.id,
           durationSec: sc.durationSec,
           narration: sc.narration,
           avatarMode: this.avatarInVideo() ? sc.avatarMode : 'hidden',
@@ -1074,6 +1075,9 @@ export class StudioQcView {
             height: m.height,
             hasText: m.hasText,
             continuous: m.continuous,
+            continuousUntilSceneId: m.continuousUntilSceneId,
+            trimStart: m.trimStart,
+            trimEnd: m.trimEnd,
           })),
         })),
         srtContent,

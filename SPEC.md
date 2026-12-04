@@ -237,7 +237,8 @@ avatar, legendas, áudio).
 | Formatos | `fotos` (foto + fundo desfocado), `cartões` (tipografia), `documento` (página da fonte) |
 | Compostagem da foto | fundo desfocado 1620×2880 + foto **inteira** sobre ele (`force_original_aspect_ratio=decrease`) |
 | Planos por cena | **1 mídia = 1 plano** com a duração inteira da cena (sem re-enquadrar no meio da fala) |
-| Vídeo contínuo | com `continuous: true` o vídeo **atravessa as cenas seguintes** usando `-ss` acumulado (não reinicia); cenas com mídia própria **pausam** o vídeo e as seguintes retomam de onde parou |
+| Vídeo contínuo | com `continuous: true` o vídeo **atravessa as cenas seguintes** usando `-ss` acumulado (não reinicia); cenas com mídia própria **pausam** e as seguintes retomam de onde parou; `continuousUntilSceneId` limita o fim do trecho ("até a cena X") |
+| Corte do vídeo | `trimStart`/`trimEnd` (segundos no arquivo) recortam o trecho usado; se o trecho for menor que a cena, o último quadro **congela** (`tpad`) para não faltar imagem |
 | Ken Burns | `zoompan` contínuo **100% → 104%** na cena toda, sem pan, com pré-ampliação 2× (evita tremor); **não** se aplica a imagem com texto ou menor que 1600 px |
 | Imagem com texto | `hasText` (checkbox por mídia ou nome `screenshot/print/captura/tela`) → imagem parada e inteira |
 | Transições | corte, flash, punch (assadas no segmento); documento tem fade de 0,22 s |

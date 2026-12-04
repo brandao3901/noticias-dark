@@ -32,6 +32,8 @@ const FFMPEG_FILTER_THREADS = '2';
 const FPS = 30;
 
 export interface RenderSceneInput {
+  /** Id da cena (usado pelo limite "até a cena X" do vídeo contínuo). */
+  id?: string;
   durationSec: number;
   mediaItems: Array<{
     kind: 'image' | 'video';
@@ -46,6 +48,11 @@ export interface RenderSceneInput {
     hasText?: boolean;
     /** Vídeo contínuo: segue nas próximas cenas sem reiniciar. */
     continuous?: boolean;
+    /** Cena onde o trecho contínuo termina (vazio = até o fim). */
+    continuousUntilSceneId?: string;
+    /** Corte do vídeo, em segundos dentro do arquivo. */
+    trimStart?: number;
+    trimEnd?: number;
   }>;
   narration?: string;
   avatarMode?: 'full' | 'pip' | 'hidden';
@@ -673,12 +680,15 @@ export async function renderVerticalShortMp4(params: {
 
       // O trecho vale até o fim da pauta: cenas com mídia própria "pausam" o
       // vídeo (mostram a mídia delas) e as seguintes retomam de onde parou.
+      const ateCena = continuo.continuousUntilSceneId;
       let offset = 0;
       for (let cena = inicio; cena < plannedDurations.length; cena++) {
         const itensDaCena = params.scenes[cena]?.mediaItems ?? [];
         if (cena > inicio && itensDaCena.length > 0) continue; // pausa, não encerra
         planoContinuo.set(cena, { item: continuo, offset });
         offset += sceneDurations[cena];
+        // Limite escolhido na interface ("até a cena X").
+        if (ateCena && params.scenes[cena]?.id === ateCena) break;
       }
     }
 
@@ -901,7 +911,17 @@ export async function renderVerticalShortMp4(params: {
           ? items[shotIndex % items.length]
           : (trechoContinuo?.item ?? null);
         // Em cena de continuidade, avança o vídeo em vez de recomeçar.
-        const seekVideo = trechoContinuo ? trechoContinuo.offset : 0;
+        const fonteVideo = trechoContinuo?.item ?? item;
+        const trimInicio = Math.max(0, Number(fonteVideo?.trimStart ?? 0));
+        const trimFim = Number(fonteVideo?.trimEnd ?? 0);
+        const temCorte = trimFim > trimInicio + 0.3;
+        const seekVideo = trimInicio + (trechoContinuo ? trechoContinuo.offset : 0);
+        const disponivel = temCorte ? Math.max(0.2, trimFim - seekVideo) : shotDur;
+        const duracaoCorte = temCorte ? Math.min(shotDur, disponivel) : shotDur;
+        const congelar =
+          temCorte && duracaoCorte < shotDur - 0.05
+            ? `tpad=stop_mode=clone:stop_duration=${(shotDur - duracaoCorte).toFixed(3)},`
+            : '';
         // Enquadramento fixo: sem re-crop no meio da cena.
         const cropVariant = 0;
         let localMedia: { path: string; kind: 'image' | 'video' } | null = null;
@@ -963,7 +983,7 @@ export async function renderVerticalShortMp4(params: {
           isStill && motionEnabled && (await permiteMovimento(item, localMedia))
             ? buildKenBurnsFilter(shotDur)
             : '';
-        const segmentFilter = `${buildTransitionFilter(transition)}${buildSegmentFilter('')}`;
+        const segmentFilter = `${buildTransitionFilter(transition)}${congelar}${buildSegmentFilter('')}`;
 
         const ffmpegArgs: string[] = ['-y'];
         if (localMedia) {
@@ -971,7 +991,12 @@ export async function renderVerticalShortMp4(params: {
             if (seekVideo > 0.05) {
               ffmpegArgs.push('-ss', seekVideo.toFixed(3));
             }
-            ffmpegArgs.push('-stream_loop', '-1', '-t', String(shotDur), '-i', localMedia.path);
+            if (temCorte) {
+              // Trecho escolhido: sem loop, duração limitada ao corte.
+              ffmpegArgs.push('-t', String(duracaoCorte.toFixed(3)), '-i', localMedia.path);
+            } else {
+              ffmpegArgs.push('-stream_loop', '-1', '-t', String(shotDur), '-i', localMedia.path);
+            }
           } else {
             ffmpegArgs.push('-loop', '1', '-framerate', '30', '-t', String(shotDur), '-i', localMedia.path);
           }

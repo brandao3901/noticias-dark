@@ -241,6 +241,11 @@ export interface MediaAsset {
   durationSec?: number;
   /** Vídeo contínuo: segue nas próximas cenas sem reiniciar. */
   continuous?: boolean;
+  /** Cena onde o trecho contínuo termina (vazio = até o fim da pauta). */
+  continuousUntilSceneId?: string;
+  /** Corte do vídeo: segundo inicial e final dentro do arquivo. */
+  trimStart?: number;
+  trimEnd?: number;
   /** Print/texto: o render não aplica zoom (atrapalha a leitura). */
   hasText?: boolean;
   /** Imagem pequena: o render não aplica zoom (evita borrão). */

@@ -1072,6 +1072,12 @@ function parseRenderRequest(body: Record<string, unknown> | undefined): {
                 height: Number(m['height']) || undefined,
                 hasText: m['hasText'] === true,
                 continuous: m['continuous'] === true,
+                continuousUntilSceneId:
+                  typeof m['continuousUntilSceneId'] === 'string'
+                    ? m['continuousUntilSceneId']
+                    : undefined,
+                trimStart: Number(m['trimStart']) || undefined,
+                trimEnd: Number(m['trimEnd']) || undefined,
               }))
           : [],
       };
@@ -2027,6 +2033,7 @@ app.post('/api/studio/render/:id', async (req, res) => {
   // Aprovada -> pacote final; caso contrário, prévia (não passa pelo gate).
   const isApproved = project.stage === 'APPROVED';
   const scenes: RenderSceneInput[] = scriptScenes.slice(0, 20).map((scene) => ({
+    id: scene.id,
     durationSec: scene.durationSec,
     narration: scene.narration,
     avatarMode: scene.avatarMode,
@@ -2043,6 +2050,9 @@ app.post('/api/studio/render/:id', async (req, res) => {
         height: media.height,
         hasText: media.hasText === true,
         continuous: media.continuous === true,
+        continuousUntilSceneId: media.continuousUntilSceneId,
+        trimStart: media.trimStart,
+        trimEnd: media.trimEnd,
       })),
   }));
 

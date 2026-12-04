@@ -217,6 +217,54 @@ import { StudioStore, getSceneMediaList } from '../services/studio-store';
                               <div class="truncate text-[10px] text-slate-400 font-mono-tabular">
                                 {{ asset.kind === 'video' ? 'Vídeo' : 'Foto' }} · {{ asset.licenseName }}
                               </div>
+                              @if (asset.kind === 'video') {
+                                <div class="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
+                                  <span title="Corte: segundo inicial e final dentro do vídeo">corte</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.5"
+                                    [value]="asset.trimStart ?? 0"
+                                    (change)="onTrimChange(pauta.id, scene.id, asset, 'inicio', $event)"
+                                    class="w-14 rounded border border-white/10 bg-[#0a0d12] px-1 py-0.5 text-[10px] text-slate-200"
+                                  />
+                                  <span>–</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.5"
+                                    [value]="asset.trimEnd ?? ''"
+                                    [placeholder]="(asset.durationSec ?? 0) + 's'"
+                                    (change)="onTrimChange(pauta.id, scene.id, asset, 'fim', $event)"
+                                    class="w-14 rounded border border-white/10 bg-[#0a0d12] px-1 py-0.5 text-[10px] text-slate-200"
+                                  />
+                                  <span>/ {{ asset.durationSec ?? '?' }}s</span>
+                                  @if (asset.trimStart || asset.trimEnd) {
+                                    <button
+                                      type="button"
+                                      (click)="limparTrim(pauta.id, scene.id, asset)"
+                                      class="text-sky-300 hover:underline"
+                                    >
+                                      usar inteiro
+                                    </button>
+                                  }
+                                </div>
+                              }
+                              @if (asset.kind === 'video' && asset.continuous) {
+                                <div class="mt-1 flex items-center gap-1 text-[10px] text-slate-400">
+                                  <span>até</span>
+                                  <select
+                                    (change)="onContinuousUntilChange(pauta.id, scene.id, asset, $event)"
+                                    [value]="asset.continuousUntilSceneId ?? ''"
+                                    class="rounded border border-white/10 bg-[#0a0d12] px-1 py-0.5 text-[10px] text-slate-200"
+                                  >
+                                    <option value="">fim da pauta</option>
+                                    @for (opcao of cenasParaLimite(pauta, scene.id); track opcao.id) {
+                                      <option [value]="opcao.id">cena {{ opcao.order }}</option>
+                                    }
+                                  </select>
+                                </div>
+                              }
                             </div>
                             <div class="flex items-center gap-0.5 shrink-0">
                               @if (asset.kind === 'video') {
@@ -757,6 +805,46 @@ export class MediaVoiceView {
   /** Liga/desliga o vídeo contínuo (segue nas próximas cenas). */
   toggleAssetContinuous(pautaId: string, sceneId: string, asset: MediaAsset): void {
     this.store.toggleAssetContinuous(pautaId, sceneId, asset);
+  }
+
+  /** Corte do vídeo: início/fim em segundos dentro do arquivo. */
+  onTrimChange(
+    pautaId: string,
+    sceneId: string,
+    asset: MediaAsset,
+    campo: 'inicio' | 'fim',
+    event: Event,
+  ): void {
+    const valor = Number((event.target as HTMLInputElement).value);
+    const duracao = asset.durationSec ?? 0;
+    let inicio = campo === 'inicio' ? valor : (asset.trimStart ?? 0);
+    let fim = campo === 'fim' ? valor : (asset.trimEnd ?? 0);
+
+    if (inicio < 0) inicio = 0;
+    if (duracao && fim > duracao) fim = duracao;
+    if (fim > 0 && inicio >= fim - 0.3) {
+      if (campo === 'inicio') inicio = Math.max(0, fim - 0.5);
+      else fim = Math.min(duracao || inicio + 0.5, inicio + 0.5);
+    }
+
+    this.store.setAssetTrim(pautaId, sceneId, asset.id, inicio || null, fim || null);
+  }
+
+  limparTrim(pautaId: string, sceneId: string, asset: MediaAsset): void {
+    this.store.setAssetTrim(pautaId, sceneId, asset.id, null, null);
+  }
+
+  /** Cenas seguintes a esta (para o limite "até a cena X"). */
+  cenasParaLimite(pauta: PautaRecord, sceneId: string): Array<{ id: string; order: number }> {
+    const scenes = pauta.script?.scenes ?? [];
+    const inicio = scenes.findIndex((s) => s.id === sceneId);
+    if (inicio < 0) return [];
+    return scenes.slice(inicio + 1).map((s) => ({ id: s.id, order: s.order }));
+  }
+
+  onContinuousUntilChange(pautaId: string, sceneId: string, asset: MediaAsset, event: Event): void {
+    const valor = (event.target as HTMLSelectElement).value || null;
+    this.store.setAssetContinuousUntil(pautaId, sceneId, asset.id, valor);
   }
 
   /**
