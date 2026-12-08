@@ -9,6 +9,8 @@ import type {
 } from '../app/models/studio.models';
 import { isSocialXHost } from './ssrf-guard';
 
+import { modeloBomConhecido, modeloConfigurado, registrarModeloBom } from './ai-config';
+
 const DEFAULT_GEMINI_MODEL = 'gemini-flash-lite-latest';
 
 // ---------------------------------------------------------------------------
@@ -164,6 +166,9 @@ Regras:
  * leria o ambiente antes da chave/modelo existirem.
  */
 export function activeGeminiModel(): string {
+  // Modelo escolhido dentro do app (ai.json) tem prioridade sobre o .env.
+  const escolhido = modeloConfigurado();
+  if (escolhido) return escolhido;
   return (process.env['GEMINI_MODEL'] ?? '').trim() || DEFAULT_GEMINI_MODEL;
 }
 
@@ -173,7 +178,12 @@ const FALLBACK_GEMINI_MODELS = ['gemini-flash-lite-latest', 'gemini-3.5-flash-li
 
 function geminiModelChain(): string[] {
   const primary = activeGeminiModel();
-  return [primary, ...FALLBACK_GEMINI_MODELS.filter((m) => m !== primary)];
+  // O último modelo que respondeu bem entra logo depois do configurado.
+  const bom = modeloBomConhecido();
+  const cadeia = [primary, bom, ...FALLBACK_GEMINI_MODELS].filter(
+    (m, i, lista) => Boolean(m) && lista.indexOf(m) === i,
+  );
+  return cadeia;
 }
 
 function isModelUnavailable(err: unknown): boolean {
@@ -194,6 +204,8 @@ async function withGeminiModelFallback<T>(
   for (let i = 0; i < chain.length; i++) {
     try {
       const value = await run(chain[i]);
+      // Fallback que respondeu vira a primeira opção nas próximas chamadas.
+      if (i > 0) registrarModeloBom(chain[i]);
       return { value, model: chain[i] };
     } catch (err) {
       lastError = err;
@@ -226,6 +238,45 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+
+/**
+ * Teste rápido de um modelo (usado pela tela "IA" do app).
+ *
+ * Faz uma geração mínima, sem cadeia de fallback, e devolve latência ou o erro
+ * exato — para o usuário decidir se troca de modelo antes de gerar o roteiro.
+ */
+export async function testarModeloGemini(model: string): Promise<{
+  ok: boolean;
+  model: string;
+  latencyMs: number;
+  message?: string;
+}> {
+  const inicio = Date.now();
+  const ai = getGeminiClient();
+  if (!ai) {
+    return { ok: false, model, latencyMs: 0, message: 'GEMINI_API_KEY não configurada.' };
+  }
+
+  try {
+    const chamada = ai.models.generateContent({
+      model,
+      contents: 'Responda apenas com a palavra: ok',
+      config: { temperature: 0, maxOutputTokens: 8 },
+    });
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('Tempo esgotado (20s) ao testar o modelo.')), 20_000),
+    );
+    await Promise.race([chamada, timeout]);
+    return { ok: true, model, latencyMs: Date.now() - inicio };
+  } catch (err) {
+    return {
+      ok: false,
+      model,
+      latencyMs: Date.now() - inicio,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
 
 /**
  * Chamada genérica de JSON no Gemini.
@@ -490,7 +541,7 @@ export async function runGeminiUrlContextAnalysis(
         filteredOutCount,
         checkedAt,
         message:
-          'Modelo Gemini sobrecarregado (503 UNAVAILABLE). Tente novamente em alguns segundos ou defina outro GEMINI_MODEL no .env.',
+          'Modelo Gemini sobrecarregado (503 UNAVAILABLE). O app tenta de novo sozinho; se persistir, troque o modelo em Roteiro > IA.',
       };
     }
 
@@ -905,7 +956,7 @@ export async function generateStructuredShortScript(params: {
       return {
         status: 'error',
         message:
-          'Modelo Gemini sobrecarregado (503 UNAVAILABLE) mesmo depois do fallback. Tente novamente em alguns segundos ou ajuste GEMINI_MODEL no .env.',
+          'Modelo Gemini sobrecarregado (503 UNAVAILABLE) mesmo depois do fallback. Troque o modelo em Roteiro > IA ou use o dossiê externo.',
       };
     }
 

@@ -41,10 +41,12 @@ import {
 import type { RadarScope } from './app/models/studio.models';
 import { isLegacyProjectId } from './app/models/project-id';
 import {
+  activeGeminiModel,
   generateStructuredShortScript,
   geminiTtsStatus,
   getGeminiStatus,
   runGeminiUrlContextAnalysis,
+  testarModeloGemini,
 } from './server/gemini';
 import {
   DEFAULT_NARRATION_STYLE,
@@ -150,6 +152,16 @@ import {
   writeProject,
 } from './server/projects';
 import { srtToVtt } from './server/subtitles';
+import { buildDossierMarkdown, dossierInstructions } from './server/dossier-export';
+import {
+  MODELOS_IA_CONHECIDOS,
+  modeloBomConhecido,
+  modeloConfigurado,
+  modeloValido,
+  origemDoModelo,
+  readAiConfig,
+  writeAiConfig,
+} from './server/ai-config';
 
 const serverDistFolder = dirname(fileURLToPath(import.meta.url));
 const browserDistFolder = resolve(serverDistFolder, '../browser');
@@ -535,7 +547,17 @@ app.post('/api/gemini/script', async (req, res) => {
     retention: req.body?.retention !== false,
   });
 
-  res.json(result);
+  // Erro transitório (503/429): o cliente insiste sozinho com espera progressiva.
+  const mensagem = String(result?.message ?? '');
+  const transitorio =
+    result?.status === 'quota_paused' ||
+    (result?.status !== 'ok' && /503|UNAVAILABLE|overloaded|high demand|429|quota/i.test(mensagem));
+  res.json({
+    ...result,
+    retryable: transitorio,
+    retryAfterSec: result?.status === 'quota_paused' ? 30 : transitorio ? 6 : undefined,
+    model: activeGeminiModel(),
+  });
 });
 
 // Busca de mídia licenciada sem chave (Wikimedia Commons e Internet Archive)
@@ -843,6 +865,65 @@ app.put('/api/projects/:id', async (req, res) => {
       error: err instanceof Error ? err.message : 'Erro ao salvar o projeto.',
     });
   }
+});
+
+// IA: modelo de texto escolhido dentro do app (sem editar .env).
+app.get('/api/ai/config', (_req, res) => {
+  const config = readAiConfig();
+  res.json({
+    textModel: activeGeminiModel(),
+    origem: origemDoModelo(),
+    escolhidoNoApp: modeloConfigurado() || null,
+    lastGoodModel: modeloBomConhecido() || null,
+    models: MODELOS_IA_CONHECIDOS,
+    geminiConfigured: Boolean(process.env['GEMINI_API_KEY']?.trim()),
+    updatedAt: config.updatedAt ?? null,
+  });
+});
+
+app.put('/api/ai/config', (req, res) => {
+  const texto = typeof req.body?.textModel === 'string' ? req.body.textModel.trim() : '';
+  if (!texto || !modeloValido(texto)) {
+    res.status(400).json({ error: 'Nome de modelo inválido.' });
+    return;
+  }
+  writeAiConfig({ textModel: texto });
+  res.json({ ok: true, textModel: activeGeminiModel(), origem: origemDoModelo() });
+});
+
+app.post('/api/ai/test', async (req, res) => {
+  const pedido = typeof req.body?.textModel === 'string' ? req.body.textModel.trim() : '';
+  const modelo = pedido && modeloValido(pedido) ? pedido : activeGeminiModel();
+  const resultado = await testarModeloGemini(modelo);
+  res.json(resultado);
+});
+
+// Dossiê em Markdown com links + instruções para gerar o roteiro fora do app.
+app.get('/api/projects/:id/dossier.md', async (req, res) => {
+  const id = sanitizeProjectId(req.params['id'] ?? '');
+  if (!id) {
+    res.status(400).json({ error: 'Identificador de pauta invalido.' });
+    return;
+  }
+  const project = await readProject(id);
+  if (!project) {
+    res.status(404).json({ error: 'Pauta nao encontrada.' });
+    return;
+  }
+  const markdown = buildDossierMarkdown(project);
+  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+  res.setHeader('Content-Disposition', `inline; filename="dossie-${id}.md"`);
+  res.send(markdown);
+});
+
+// Só o bloco de instruções (para o botão "copiar prompt").
+app.get('/api/projects/:id/dossier-instructions', (req, res) => {
+  const id = sanitizeProjectId(req.params['id'] ?? '');
+  if (!id) {
+    res.status(400).json({ error: 'Identificador de pauta invalido.' });
+    return;
+  }
+  res.json({ instructions: dossierInstructions() });
 });
 
 // Renomeia a pasta da pauta para o titulo da materia (facil localizacao).

@@ -77,3 +77,6 @@ release/
 build/portable/
 # artefatos do executável portátil
 CanalDarkData/
+
+# Modelo de IA escolhido no app
+ai.json

@@ -23,6 +23,7 @@ import type {
   ScriptScene,
   ScriptVersionMode,
 } from '../models/studio.models';
+import { saveBlobAs } from './save-file';
 
 const STORAGE_KEY = 'canal_dark_pautas_v1';
 
@@ -336,6 +337,15 @@ const DEMO_SHORT_TEXT_SCENES: Array<{ durationSec: number; narration: string; vi
   },
 ];
 
+/** Resposta de POST /api/gemini/script (com dicas de nova tentativa). */
+type RespostaRoteiro = {
+  status?: 'ok' | 'unconfigured' | 'quota_paused' | 'error';
+  script?: EditableScript;
+  message?: string;
+  retryable?: boolean;
+  retryAfterSec?: number;
+};
+
 @Injectable({ providedIn: 'root' })
 export class StudioStore {
   private readonly http = inject(HttpClient);
@@ -366,7 +376,27 @@ export class StudioStore {
   readonly feedsError = signal<string | null>(null);
 
   readonly researchBusy = signal(false);
+  /** Modelo de IA atual (configurado no app), lista e status. */
+  readonly aiConfig = signal<{
+    textModel: string;
+    origem: 'app' | 'env' | 'padrao';
+    escolhidoNoApp: string | null;
+    lastGoodModel: string | null;
+    models: string[];
+    geminiConfigured: boolean;
+  } | null>(null);
+  readonly aiTestBusy = signal(false);
+  readonly aiTestResult = signal<{ ok: boolean; model: string; latencyMs: number; message?: string } | null>(null);
+
   readonly scriptBusy = signal(false);
+  /** Tentativa atual do roteiro (1..6) e segundos até a próxima. */
+  readonly scriptAttempt = signal(0);
+  readonly scriptRetryIn = signal(0);
+  /** Usuário cancelou: o laço para e nenhuma requisição fica em voo. */
+  readonly scriptCancelado = signal(false);
+  /** Esgotou as tentativas: habilita o caminho externo (dossiê). */
+  readonly scriptEsgotado = signal(false);
+  private scriptAbort: AbortController | null = null;
   /** Análise da pauta em andamento (Radar/Motor de Retenção). */
   readonly rerunAnalysisBusy = signal(false);
   /** Geração de imagem ilustrativa (IA) em andamento. */
@@ -409,6 +439,7 @@ export class StudioStore {
     this.loadFromStorage();
     if (this.isBrowser) {
       void this.refreshConfigStatus();
+    void this.carregarAiConfig();
       void this.loadFeeds(false);
       void this.syncFromServer();
     }
@@ -1237,6 +1268,14 @@ export class StudioStore {
     }
   }
 
+  /**
+   * Gera o roteiro tentando até conseguir.
+   *
+   * 503/429 do Gemini são transitórios: o laço insiste com espera progressiva
+   * (2·4·8·12·15 s, até 6 tentativas) e o usuário pode **cancelar** a qualquer
+   * momento. Erros definitivos (sem chave, sem fontes, resposta inválida) param
+   * na hora. Esgotou? O app oferece o dossiê com instruções para gerar fora.
+   */
   async generateScriptWithGemini(id: string, mode: ScriptVersionMode): Promise<void> {
     const target = this.pautas().find((p) => p.id === id);
     if (!target) return;
@@ -1258,69 +1297,246 @@ export class StudioStore {
     }
 
     this.scriptBusy.set(true);
+    this.scriptEsgotado.set(false);
+    this.scriptCancelado.set(false);
+    this.scriptAttempt.set(0);
+    this.scriptRetryIn.set(0);
     this.clearFeedback();
 
+    const esperas = [2, 4, 8, 12, 15];
+    const maxTentativas = 6;
+    const abort = new AbortController();
+    this.scriptAbort = abort;
+    let ultimaMensagem = '';
+
     try {
-      const res = await firstValueFrom(
-        this.http.post<{
-          status: 'ok' | 'unconfigured' | 'quota_paused' | 'error';
-          script?: EditableScript;
-          message?: string;
-        }>('/api/gemini/script', {
-          title: target.title,
-          editorial: target.editorial,
-          mode,
-          sources: target.dossier.sources,
-          geminiContextSummary: target.dossier.geminiContext?.summary,
-        }),
-      );
+      for (let tentativa = 1; tentativa <= maxTentativas; tentativa += 1) {
+        if (this.scriptCancelado()) return;
+        this.scriptAttempt.set(tentativa);
 
-      await this.refreshConfigStatus();
+        let resposta: RespostaRoteiro | null = null;
 
-      if (res.status !== 'ok' || !res.script) {
-        this.actionFeedback.set({
-          type: res.status === 'quota_paused' ? 'warn' : 'error',
-          text: res.message ?? 'Não foi possível gerar o roteiro via Gemini.',
-        });
-        return;
+        try {
+          const httpRes = await fetch('/api/gemini/script', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              title: target.title,
+              editorial: target.editorial,
+              mode,
+              sources: target.dossier.sources,
+              geminiContextSummary: target.dossier.geminiContext?.summary,
+            }),
+            signal: abort.signal,
+          });
+          resposta = (await httpRes.json()) as RespostaRoteiro;
+        } catch (err) {
+          if (this.scriptCancelado()) return;
+          resposta = null;
+          ultimaMensagem = err instanceof Error ? err.message : 'Falha de rede.';
+        }
+
+        await this.refreshConfigStatus().catch(() => undefined);
+
+        if (resposta?.status === 'ok' && resposta.script) {
+          this.aplicarRoteiroGerado(id, target, resposta.script);
+          return;
+        }
+
+        ultimaMensagem = resposta?.message ?? ultimaMensagem;
+        const transitorio =
+          resposta?.retryable === true || resposta?.status === 'quota_paused' || resposta === null;
+
+        if (!transitorio) {
+          this.actionFeedback.set({
+            type: 'error',
+            text: ultimaMensagem || 'Não foi possível gerar o roteiro via Gemini.',
+          });
+          return;
+        }
+
+        if (tentativa === maxTentativas) break;
+
+        const espera = resposta?.retryAfterSec ?? esperas[tentativa - 1] ?? 15;
+        for (let s = espera; s > 0; s -= 1) {
+          if (this.scriptCancelado()) return;
+          this.scriptRetryIn.set(s);
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+        this.scriptRetryIn.set(0);
       }
 
-      const hydratedScript: EditableScript = {
-        ...res.script,
-        scenes: res.script.scenes.map((sc) => ({
-          ...sc,
-          detectedEntities:
-            sc.detectedEntities?.length
-              ? sc.detectedEntities
-              : extractOrderedEntityNames(sc.narration, target.title),
-        })),
-      };
+      this.scriptEsgotado.set(true);
+      this.actionFeedback.set({
+        type: 'error',
+        text:
+          `${ultimaMensagem || 'Gemini indisponível.'} Tentei ${maxTentativas} vezes. ` +
+          'Use "Gerar externamente" para baixar o dossiê com as instruções do roteiro.',
+      });
+    } finally {
+      this.scriptRetryIn.set(0);
+      this.scriptBusy.set(false);
+      if (this.scriptAbort === abort) this.scriptAbort = null;
+    }
+  }
 
-      const nextStage: PipelineStage =
-        target.stage === 'DISCOVERED' || target.stage === 'SOURCED' ? 'DRAFTED' : target.stage;
-
-      this.pautas.update((list) =>
-        list.map((p) =>
-          p.id === id
-            ? {
-                ...p,
-                stage: nextStage,
-                updatedAt: new Date().toISOString(),
-                script: hydratedScript,
-              }
-            : p,
-        ),
+  /** Carrega o modelo de IA em uso e a lista para o seletor. */
+  async carregarAiConfig(): Promise<void> {
+    try {
+      const dados = await firstValueFrom(
+        this.http.get<{
+          textModel: string;
+          origem: 'app' | 'env' | 'padrao';
+          escolhidoNoApp: string | null;
+          lastGoodModel: string | null;
+          models: string[];
+          geminiConfigured: boolean;
+        }>('/api/ai/config'),
       );
-      this.recomputeQc(id);
-      this.persist();
+      this.aiConfig.set(dados);
+    } catch {
+      // Sem servidor: a tela esconde o seletor.
+    }
+  }
+
+  /** Salva o modelo escolhido (ai.json) e aplica na hora, sem reiniciar. */
+  async salvarModeloIa(model: string): Promise<void> {
+    const nome = model.trim();
+    if (!nome) return;
+    try {
+      await firstValueFrom(this.http.put('/api/ai/config', { textModel: nome }));
+      await this.carregarAiConfig();
+      await this.refreshConfigStatus();
+      this.actionFeedback.set({ type: 'info', text: `Modelo de IA agora é ${nome}.` });
     } catch (err) {
       this.actionFeedback.set({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao comunicar com o endpoint de roteiro.',
+        text: err instanceof Error ? err.message : 'Não foi possível salvar o modelo.',
+      });
+    }
+  }
+
+  /** Testa o modelo com uma geração mínima e mostra latência ou erro. */
+  async testarModeloIa(model: string): Promise<void> {
+    const nome = model.trim();
+    if (!nome) return;
+    this.aiTestBusy.set(true);
+    this.aiTestResult.set(null);
+    try {
+      const resultado = await firstValueFrom(
+        this.http.post<{ ok: boolean; model: string; latencyMs: number; message?: string }>(
+          '/api/ai/test',
+          { textModel: nome },
+        ),
+      );
+      this.aiTestResult.set(resultado);
+    } catch (err) {
+      this.aiTestResult.set({
+        ok: false,
+        model: nome,
+        latencyMs: 0,
+        message: err instanceof Error ? err.message : 'Falha ao testar o modelo.',
       });
     } finally {
-      this.scriptBusy.set(false);
+      this.aiTestBusy.set(false);
     }
+  }
+
+  /** Baixa o dossiê detalhado (.md) com fontes, links e instruções. */
+  async baixarDossie(id: string): Promise<void> {
+    try {
+      const resposta = await fetch(`/api/projects/${encodeURIComponent(id)}/dossier.md`);
+      if (!resposta.ok) throw new Error('Não foi possível montar o dossiê.');
+      const texto = await resposta.text();
+      const blob = new Blob([texto], { type: 'text/markdown;charset=utf-8' });
+      const resultado = await saveBlobAs(blob, `dossie-${id}.md`);
+      if (resultado === 'saved' || resultado === 'fallback') {
+        this.actionFeedback.set({ type: 'info', text: 'Dossiê baixado. Dá para gerar o roteiro em qualquer IA com as instruções do fim do arquivo.' });
+      }
+    } catch (err) {
+      this.actionFeedback.set({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Falha ao baixar o dossiê.',
+      });
+    }
+  }
+
+  /** Copia o dossiê completo (com instruções) para a área de transferência. */
+  async copiarDossie(id: string): Promise<void> {
+    try {
+      const resposta = await fetch(`/api/projects/${encodeURIComponent(id)}/dossier.md`);
+      if (!resposta.ok) throw new Error('Não foi possível montar o dossiê.');
+      const texto = await resposta.text();
+      await navigator.clipboard.writeText(texto);
+      this.actionFeedback.set({ type: 'info', text: 'Dossiê copiado com as instruções. Cole em outra IA para gerar o roteiro.' });
+    } catch (err) {
+      this.actionFeedback.set({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Falha ao copiar o dossiê.',
+      });
+    }
+  }
+
+  /** Pior caso: baixa o dossiê, copia o prompt e avisa o usuário. */
+  async gerarExternamente(id: string): Promise<void> {
+    await this.baixarDossie(id);
+    try {
+      const resposta = await fetch(`/api/projects/${encodeURIComponent(id)}/dossier-instructions`);
+      if (resposta.ok) {
+        const dados = (await resposta.json()) as { instructions?: string };
+        if (dados.instructions) await navigator.clipboard.writeText(dados.instructions);
+      }
+    } catch {
+      // Copiar é opcional: o arquivo baixado já tem as instruções.
+    }
+  }
+
+  /** Botão Cancelar: aborta a requisição em voo e encerra o laço. */
+  cancelScriptGeneration(): void {
+    this.scriptCancelado.set(true);
+    this.scriptAbort?.abort();
+    this.scriptBusy.set(false);
+    this.scriptRetryIn.set(0);
+    this.actionFeedback.set({
+      type: 'warn',
+      text: 'Geração cancelada. Você pode tentar de novo ou usar o dossiê externo.',
+    });
+  }
+
+  /** Aplica o roteiro devolvido pelo Gemini na pauta. */
+  private aplicarRoteiroGerado(
+    id: string,
+    target: PautaRecord,
+    script: EditableScript,
+  ): void {
+    const hydratedScript: EditableScript = {
+      ...script,
+      scenes: script.scenes.map((sc) => ({
+        ...sc,
+        detectedEntities:
+          sc.detectedEntities?.length
+            ? sc.detectedEntities
+            : extractOrderedEntityNames(sc.narration, target.title),
+      })),
+    };
+
+    const nextStage: PipelineStage =
+      target.stage === 'DISCOVERED' || target.stage === 'SOURCED' ? 'DRAFTED' : target.stage;
+
+    this.pautas.update((list) =>
+      list.map((p) =>
+        p.id === id
+          ? {
+              ...p,
+              stage: nextStage,
+              updatedAt: new Date().toISOString(),
+              script: hydratedScript,
+            }
+          : p,
+      ),
+    );
+    this.recomputeQc(id);
+    this.persist();
   }
 
   createBlankManualScript(id: string, mode: ScriptVersionMode): void {

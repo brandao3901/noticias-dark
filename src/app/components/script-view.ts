@@ -111,6 +111,57 @@ import { StudioStore, extractOrderedEntityNames } from '../services/studio-store
             </div>
           </div>
 
+          @if (store.aiConfig(); as ia) {
+            <div class="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-[#0a0d12] px-3 py-2 text-[11px] text-slate-300">
+              <span class="font-semibold text-slate-200">IA</span>
+              <select
+                (change)="onModeloIaChange($event)"
+                [value]="ia.textModel"
+                class="rounded border border-white/10 bg-[#111620] px-2 py-1 text-[11px] text-slate-200"
+                title="Modelo de texto usado no roteiro e nas análises"
+              >
+                @for (modelo of ia.models; track modelo) {
+                  <option [value]="modelo">{{ modelo }}</option>
+                }
+                @if (!ia.models.includes(ia.textModel)) {
+                  <option [value]="ia.textModel">{{ ia.textModel }}</option>
+                }
+              </select>
+              <input
+                #modeloLivre
+                type="text"
+                placeholder="outro modelo"
+                class="w-40 rounded border border-white/10 bg-[#111620] px-2 py-1 text-[11px] text-slate-200 placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                (click)="store.salvarModeloIa(modeloLivre.value || ia.textModel)"
+                class="rounded border border-white/15 px-2 py-1 font-semibold text-slate-200 hover:bg-white/10"
+              >
+                Salvar
+              </button>
+              <button
+                type="button"
+                (click)="store.testarModeloIa(modeloLivre.value || ia.textModel)"
+                [disabled]="store.aiTestBusy()"
+                class="rounded border border-white/15 px-2 py-1 font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50"
+              >
+                {{ store.aiTestBusy() ? 'Testando…' : 'Testar' }}
+              </button>
+              @if (store.aiTestResult(); as teste) {
+                <span [class.text-emerald-300]="teste.ok" [class.text-red-300]="!teste.ok">
+                  {{ teste.ok ? 'ok · ' + teste.latencyMs + ' ms' : (teste.message || 'falhou') }}
+                </span>
+              }
+              <span class="ml-auto text-slate-500">
+                modelo: {{ ia.textModel }} · origem: {{ ia.origem }}
+                @if (ia.lastGoodModel) {
+                  · último bom: {{ ia.lastGoodModel }}
+                }
+              </span>
+            </div>
+          }
+
           <div class="mt-4 flex flex-wrap items-center justify-between gap-4">
             <!-- Seletor de versão: rápido (retém), curto ou expandido -->
             <div class="flex items-center gap-1 rounded-lg bg-[#0a0d12] p-1 border border-white/10">
@@ -179,10 +230,55 @@ import { StudioStore, extractOrderedEntityNames } from '../services/studio-store
                   class="inline-flex items-center gap-1.5 rounded-lg bg-[#e59a38] px-4 py-2 text-xs font-semibold text-[#0a0d12] hover:bg-[#f0aa4b] disabled:opacity-45 whitespace-nowrap shrink-0"
                 >
                   <mat-icon class="text-[16px]">auto_stories</mat-icon>
-                  <span>{{ store.scriptBusy() ? 'Gerando com Gemini...' : 'Gerar roteiro com Gemini' }}</span>
+                  <span>{{ store.scriptBusy() ? (store.scriptAttempt() > 0 ? 'Tentativa ' + store.scriptAttempt() + ' de 6...' : 'Gerando com Gemini...') : 'Gerar roteiro com Gemini' }}</span>
                 </button>
               }
             </div>
+
+            @if (store.scriptBusy() && store.scriptAttempt() > 0) {
+              <div class="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-white/10 bg-[#0a0d12] px-4 py-2.5 text-xs text-slate-300">
+                <span class="font-semibold text-slate-100">Tentativa {{ store.scriptAttempt() }} de 6</span>
+                @if (store.scriptRetryIn() > 0) {
+                  <span>· o Gemini não respondeu, nova tentativa em {{ store.scriptRetryIn() }}s</span>
+                } @else {
+                  <span>· aguardando resposta do Gemini…</span>
+                }
+                <button
+                  type="button"
+                  (click)="store.cancelScriptGeneration()"
+                  class="ml-auto rounded border border-red-500/40 px-3 py-1 text-[11px] font-semibold text-red-300 hover:bg-red-950/40"
+                >
+                  Cancelar
+                </button>
+              </div>
+            }
+
+            @if (store.scriptEsgotado()) {
+              <div class="mt-3 rounded-lg border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-xs text-amber-100">
+                <p class="mb-2">
+                  O Gemini não respondeu depois de 6 tentativas. O dossiê abaixo já vem com
+                  <strong>links das fontes e instruções prontas</strong> para gerar o roteiro em outra IA.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    (click)="store.gerarExternamente(pauta.id)"
+                    class="inline-flex items-center gap-1.5 rounded-lg bg-[#e59a38] px-3 py-1.5 text-[11px] font-semibold text-[#0a0d12] hover:bg-[#f0aa4b]"
+                  >
+                    <mat-icon class="text-[14px]">download</mat-icon>
+                    Gerar externamente
+                  </button>
+                  <button
+                    type="button"
+                    (click)="store.copiarDossie(pauta.id)"
+                    class="inline-flex items-center gap-1.5 rounded-lg border border-white/15 px-3 py-1.5 text-[11px] font-semibold text-slate-200 hover:bg-white/5"
+                  >
+                    <mat-icon class="text-[14px]">content_copy</mat-icon>
+                    Copiar dossiê
+                  </button>
+                </div>
+              </div>
+            }
           </div>
 
           @if (!store.configStatus().geminiConfigured) {
@@ -454,6 +550,13 @@ export class ScriptView {
   readonly store = inject(StudioStore);
   readonly goToMedia = output<void>();
   readonly selectedMode = signal<ScriptVersionMode>('rapido');
+
+  /** Troca o modelo de IA direto no seletor (salva em ai.json e aplica na hora). */
+  onModeloIaChange(event: Event): void {
+    const valor = (event.target as HTMLSelectElement).value;
+    void this.store.salvarModeloIa(valor);
+  }
+
 
   readonly totalWords = computed(() => {
     const scenes = this.store.activePauta()?.script?.scenes ?? [];

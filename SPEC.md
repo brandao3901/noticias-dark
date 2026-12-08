@@ -295,6 +295,19 @@ Regras:
   Sem isso o FFmpeg não abre o arquivo com `-loop 1` e a cena cairia no cenário padrão;
 - miniatura automática (imagem 480 px; vídeo = frame em 1 s) e duração por `ffprobe`;
 - imagem abaixo de 800 px é marcada `lowResolution` e **nunca** recebe movimento;
+
+### IA (Gemini) configurada no app
+- Roteiro tenta **até 6 vezes** com espera progressiva (2·4·8·12·15 s) e botão **Cancelar**;
+  503/429 são transitórios e o app insiste sozinho. Esgotou? Oferece o dossiê externo.
+- Modelo de texto em `ai.json` (`CANAL_DARK_CONFIG_DIR` no portátil): aba **Roteiro → IA**
+  permite escolher, digitar outro nome, **Testar** e **Salvar** sem reiniciar nem editar o `.env`.
+- `GET/PUT /api/ai/config` e `POST /api/ai/test`; o último modelo que respondeu vira o preferido.
+
+### Dossiê externo (pior caso)
+- `GET /api/projects/:id/dossier.md`: markdown com título, link da matéria, **todas as fontes com
+  link e trecho**, cobertura GDELT, mídias/licenças e **instruções prontas** (prompt pt-BR com formato,
+  regras e JSON de saída) para gerar o roteiro em outra IA.
+- Botões **Dossiê .md**, **Copiar** (aba Dossiê) e **Gerar externamente** (aba Roteiro quando esgota).
 - guardados em `projects/<pauta>/media/`, com `localPath` **relativo** (portátil continua válido);
 - remoção limpa as referências nas cenas;
 - no "Mídia da cena", se a busca não achar, a interface oferece **"Não achou? Enviar foto do PC"**.

@@ -48,6 +48,24 @@ import { StudioStore } from '../services/studio-store';
               </button>
               <button
                 type="button"
+                (click)="store.baixarDossie(pauta.id)"
+                title="Baixa um .md com fontes, links, trechos e instruções para gerar o roteiro fora do app"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap shrink-0"
+              >
+                <mat-icon class="text-[16px]">download</mat-icon>
+                <span>Dossiê .md</span>
+              </button>
+              <button
+                type="button"
+                (click)="store.copiarDossie(pauta.id)"
+                title="Copia o dossiê com as instruções para colar em outra IA"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-white/10 whitespace-nowrap shrink-0"
+              >
+                <mat-icon class="text-[16px]">content_copy</mat-icon>
+                <span>Copiar</span>
+              </button>
+              <button
+                type="button"
                 (click)="goToScript.emit()"
                 class="inline-flex items-center gap-1.5 rounded-lg bg-[#e59a38] px-4 py-2 text-xs font-semibold text-[#0a0d12] hover:bg-[#f0aa4b] whitespace-nowrap shrink-0"
               >
